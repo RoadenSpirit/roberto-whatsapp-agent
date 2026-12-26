@@ -1,0 +1,97 @@
+{
+  "id": "5vCmuTze3iuBGBI9",
+  "name": "Roberto: Briefing Diario",
+  "active": true,
+  "nodes": [
+    {
+      "id": "schedule-trigger-id",
+      "name": "⏰ Temporizador Diario 7 AM",
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "daysInterval": 1,
+              "field": "days",
+              "triggerAtHour": 7,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "position": [0, 300],
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1
+    },
+    {
+      "id": "251fe8ff-d33e-4eae-a872-bb26745e4c33",
+      "name": "Webhook Trigger",
+      "parameters": {
+        "httpMethod": "GET",
+        "options": {},
+        "path": "roberto-daily-briefing",
+        "responseMode": "onReceived"
+      },
+      "position": [0, 480],
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "webhookId": "1d78dce9-891b-416a-bfe9-7c5df138ddfb"
+    },
+    {
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Qs7103K5L6hPyIFb",
+          "name": "Baileys WhatsApp API Key"
+        }
+      },
+      "id": "http_trigger_roberto_7am",
+      "name": "Lanzar Recordatorio en Roberto",
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "jsonBody": "={{ JSON.stringify({ chatId: \"5359253999@s.whatsapp.net\", senderName: \"Álvaro\", message: \"Buenos días Roberto, revisa y recuérdame mis tareas pendientes.\", imagePath: \"\", audioBase64: \"\", audioMimeType: \"\" }) }}",
+        "method": "POST",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "http://localhost:5678/webhook/roberto-whatsapp-webhook"
+      },
+      "position": [280, 380],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Lanzar Recordatorio en Roberto",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "⏰ Temporizador Diario 7 AM": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Lanzar Recordatorio en Roberto",
+            "type": "main"
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "availableInMCP": true,
+    "errorWorkflow": "lSGGahgwCN6ttEj4",
+    "timezone": "America/Havana"
+  }
+}

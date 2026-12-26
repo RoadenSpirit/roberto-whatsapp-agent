@@ -1,0 +1,809 @@
+{
+  "updatedAt": "2026-11-12T20:32:30.873Z",
+  "createdAt": "2026-05-19T19:57:01.331Z",
+  "id": "FaaxAYHHfhkB6veq",
+  "name": "Herramienta: Buscar Ventas Diarias",
+  "description": null,
+  "active": true,
+  "isArchived": false,
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "position": [
+        -64,
+        0
+      ],
+      "typeVersion": 1,
+      "id": "trigger"
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "fecha_consulta",
+              "value": "={{ $json.query && $json.query.match(/^\\b20\\d{2}[-/]\\d{2}[-/]\\d{2}\\b/) ? $json.query : ($json.fecha_consulta || $now.format('yyyy-MM-dd')) }}"
+            },
+            {
+              "name": "termino_busqueda",
+              "value": "={{ $json.query && !$json.query.match(/^\\b20\\d{2}[-/]\\d{2}[-/]\\d{2}\\b/) ? $json.query : ($json.termino_busqueda || '') }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "bf2e5cbc-47b7-46f4-9d4a-2a8f613589c9",
+      "name": "default",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 1,
+      "position": [
+        72,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Obtener fecha_consulta de manera estructurada con fallback seguro\nconst targetDateStr = (() => {\n  try {\n    const d = $('Execute Workflow Trigger').item.json.fecha_consulta;\n    if (d) return String(d).trim();\n  } catch (e) {}\n  \n  try {\n    const d = $('default').item.json.fecha_consulta;\n    if (d) return String(d).trim();\n  } catch (e) {}\n  \n  return new Date().toISOString().split('T')[0];\n})();\n\nconst terminoBusqueda = (() => {\n  try {\n    const t = $('Execute Workflow Trigger').item.json.termino_busqueda;\n    if (t !== undefined) return String(t).trim();\n  } catch (e) {}\n  \n  try {\n    const t = $('default').item.json.termino_busqueda;\n    if (t !== undefined) return String(t).trim();\n  } catch (e) {}\n  \n  return \"\";\n})();\n\nlet targetDate = new Date(targetDateStr);\nif (isNaN(targetDate.getTime())) {\n  targetDate = new Date();\n}\n\nconst diasColumnas = ['DOMINGO', 'LUNES', 'MARTES', 'MIERC.', 'JUEVES', 'VIERNES', 'SABADO'];\nconst targetDayOfWeek = diasColumnas[targetDate.getDay()];\n\nlet selectedSheetName = '';\nconst firstWeekStart = new Date(2026, 0, 5);\n\nif (targetDate < firstWeekStart) {\n  selectedSheetName = \"VENTAS 5/1-11/1/26\";\n} else {\n  // Calcular lunes y domingo de la semana correspondiente\n  const day = targetDate.getDay();\n  const diffToMonday = (day === 0 ? -6 : 1 - day);\n  \n  const monday = new Date(targetDate);\n  monday.setDate(targetDate.getDate() + diffToMonday);\n  \n  const sunday = new Date(monday);\n  sunday.setDate(monday.getDate() + 6);\n  \n  const d1 = monday.getDate();\n  const m1 = monday.getMonth() + 1;\n  const d2 = sunday.getDate();\n  const m2 = sunday.getMonth() + 1;\n  const yearShort = String(sunday.getFullYear()).slice(-2); // \"26\"\n  \n  if (d1 === 26 && m1 === 1 && d2 === 1 && m2 === 2) {\n    selectedSheetName = \"VENTA 26/1-1/2/26\";\n  } else {\n    selectedSheetName = `VENTAS ${d1}/${m1}-${d2}/${m2}/${yearShort}`;\n  }\n}\n\nreturn [{\n  json: {\n    fecha_consulta: targetDate.toISOString().split('T')[0],\n    targetDayOfWeek: targetDayOfWeek,\n    termino_busqueda: terminoBusqueda,\n    selectedSheetName: selectedSheetName\n  }\n}];\n"
+      },
+      "id": "seleccionar-hoja-node",
+      "name": "Seleccionar Hoja Dinámica",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        208,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// =========================================================\n// Estructurar y Limpiar Ventas — Google Sheets semanal\n// Lee las 3 tablas (marcadas con __tabla) y produce un JSON\n// semántico y aplanado: una línea por ítem de venta.\n// Separador de día = fila con nombre de día en la col. #\n// =========================================================\nconst DIAS = ['LUNES','MARTES','MIERCOLES','JUEVES','VIERNES','SABADO','DOMINGO'];\nconst items = $input.all();\n\nconst out = [];\n\nfunction toNum(v) {\n  if (v === undefined || v === null) return 0;\n  const s = String(v).trim();\n  if (!s) return 0;\n  // soporta formato \"1,234\" o \"1234.5\"\n  const n = parseFloat(s.replace(/,/g, ''));\n  return Number.isNaN(n) ? 0 : n;\n}\n\nfunction toInt(v, fallback) {\n  if (v === undefined || v === null) return fallback ?? 0;\n  const s = String(v).trim();\n  if (!s) return fallback ?? 0;\n  const n = parseInt(s, 10);\n  return Number.isNaN(n) ? (fallback ?? 0) : n;\n}\n\nfunction normStr(v) { return String(v ?? '').trim(); }\nfunction toUpper(v) { return normStr(v).toUpperCase(); }\nfunction looksLikeDayMarker(v) { return DIAS.includes(toUpper(v)); }\n\n// Formatear fechas tipo \"11-11-26\"\nfunction normFecha(v) {\n  const s = normStr(v);\n  if (!s) return '';\n  if (/^\\d{4}-/.test(s)) return s;\n  const p = s.split(/[-\\/]/);\n  if (p.length === 3 && p[0].length <= 2) {\n    return `${p[0]}-${p[1]}-${p[2]}`;\n  }\n  return s;\n}\n\nfor (const item of items) {\n  const d = item.json;\n  const tabla = d.__tabla;\n  if (!tabla) continue;\n\n  // Fila separadora de día (llenado completo de la tabla) -> ignorar\n  if (looksLikeDayMarker(d['#'])) continue;\n\n  const producto = toUpper(d.PRODUCTO);\n  const cantidad_raw = d['CT.'];\n  const tieneProducto = !!producto;\n  const tieneMarcaSeccion = !!d['#'] || !!d.FECHA;\n\n  // Fila completamente vacía en esta tabla (solo espacios) -> ignorar\n  if (!tieneProducto && !cantidad_raw && !d.HORA && !d.FECHA && !d['#']) continue;\n\n  if (!tieneProducto) continue;\n\n  const common = {\n    tabla,\n    numero_operacion: toInt(d['#'], null),\n    hora: normStr(d.HORA),\n    fecha: normFecha(d.FECHA),\n    producto,\n    cantidad_enviada: toInt(d['CT.'], 0),\n    cantidad_devuelta: toInt(d['RT'], 0),\n    cantidad_vendida: toInt(d['FIN.'], 0),\n    descuento: toNum(d['DESCUENTO']),\n    precio_unitario: toNum(d['P. TIENDA']),\n    importe_total: toNum(d['IMPORTE T.']),\n    total_pedido: toNum(d['TOTAL COM.']) || null,\n    notas: normStr(d['NOTAS']) || null,\n    estado: normStr(d.ESTADO).toUpperCase() || 'COMPLETADO',\n  };\n\n  if (tabla === 'venta_fisica_tienda') {\n    out.push({\n      ...common,\n      cliente: normStr(d.NOMBRE),\n      telefono: normStr(d.TELEFONO),\n      // venta física no tiene RT/FIN (domicilio) — se omiten\n      cantidad_enviada: common.cantidad_enviada,\n      cantidad_devuelta: 0,\n      cantidad_vendida: common.cantidad_enviada,\n    });\n  } else if (tabla === 'venta_online_tienda') {\n    out.push({\n      ...common,\n      cliente: normStr(d.NOMBRE),\n      telefono: normStr(d.TELEFONO),\n      mensajero: normStr(d.MENSAJERO),\n    });\n  } else if (tabla === 'venta_online_gestores') {\n    out.push({\n      ...common,\n      gestor: normStr(d.GESTOR),\n      mensajero: normStr(d.MENSAJERO),\n      precio_gestor: toNum(d['P.GESTOR']),\n      importe_gestor: toNum(d['IMPORTE G.']),\n      ganancia_gestor: toNum(d['G. GESTOR']),\n    });\n  }\n}\n\n// Detectar tickets multi-producto: mismo (tabla, hora, fecha, cliente/gestor, telefono)\n//  → llevan TOTAL COM. solo en la primera línea; el modelo lo verá como número de orden completa.\n// Segunda línea en adelante: arrastrar el contexto (fecha, hora, cliente, mensajero, estado).\nconst lastCtx = {};\nfor (const row of out) {\n  if (row.fecha || row.hora || row.numero_operacion) {\n    lastCtx[row.tabla] = {\n      fecha: row.fecha,\n      hora: row.hora,\n      numero_operacion: row.numero_operacion,\n      cliente: row.cliente,\n      gestor: row.gestor,\n      telefono: row.telefono,\n      mensajero: row.mensajero,\n      estado: row.estado,\n      total_pedido: row.total_pedido,\n    };\n  } else {\n    const ctx = lastCtx[row.tabla];\n    if (ctx) {\n      row.fecha = row.fecha || ctx.fecha;\n      row.hora = row.hora || ctx.hora;\n      row.numero_operacion = row.numero_operacion || ctx.numero_operacion;\n      row.cliente = row.cliente || ctx.cliente;\n      row.gestor = row.gestor || ctx.gestor;\n      row.telefono = row.telefono || ctx.telefono;\n      row.mensajero = row.mensajero || ctx.mensajero;\n      row.estado = row.estado || ctx.estado;\n      if (row.total_pedido == null) row.total_pedido = ctx.total_pedido;\n    }\n  }\n}\n\nreturn [{\n  json: {\n    colecciones: {\n      venta_fisica_tienda: out.filter(v => v.tabla === 'venta_fisica_tienda'),\n      venta_online_tienda: out.filter(v => v.tabla === 'venta_online_tienda'),\n      venta_online_gestores: out.filter(v => v.tabla === 'venta_online_gestores'),\n    },\n    total_ventas_extraidas: out.length,\n  }\n}];"
+      },
+      "id": "code-estructurar",
+      "name": "Estructurar y Limpiar Ventas",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        620,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const selectorNode = $('Seleccionar Hoja Dinámica').item.json;\nconst fechaConsulta = selectorNode.fecha_consulta; // YYYY-MM-DD\nconst terminoBusqueda = (selectorNode.termino_busqueda || '').toLowerCase().trim();\n\nconst inputData = $input.first().json;\nconst colecciones = inputData.colecciones || {\n  venta_fisica_tienda: [],\n  venta_online_tienda: [],\n  venta_online_gestores: []\n};\n\nconst parts = fechaConsulta.split('-');\nconst target_dd_mm_yy = `${parts[2]}-${parts[1]}-${parts[0].slice(-2)}`;     // \"11-11-26\"\nconst target_dd_mm_yyyy = `${parts[2]}-${parts[1]}-${parts[0]}`;            // \"11-11-2026\"\n\nfunction matchesDate(dateStr) {\n  if (!dateStr) return false;\n  const s = String(dateStr).trim();\n  return s === target_dd_mm_yy || s === target_dd_mm_yyyy || s === fechaConsulta;\n}\n\nconst normalizeStr = (str) => {\n  if (!str) return '';\n  return String(str).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase();\n};\n\nconst terminoNorm = normalizeStr(terminoBusqueda);\n\nfunction matchesTerm(v) {\n  if (!terminoNorm) return true;\n  const txt = normalizeStr([\n    v.producto, v.cliente, v.gestor, v.telefono, v.mensajero, v.numero_operacion, v.fecha\n  ].filter(Boolean).join(' '));\n  return txt.includes(terminoNorm);\n}\n\nconst fisicas = colecciones.venta_fisica_tienda.filter(v => matchesDate(v.fecha) && matchesTerm(v));\nconst onlineTienda = colecciones.venta_online_tienda.filter(v => matchesDate(v.fecha) && matchesTerm(v));\nconst gestores = colecciones.venta_online_gestores.filter(v => matchesDate(v.fecha) && matchesTerm(v));\n\nconst todas = [...fisicas, ...onlineTienda, ...gestores];\n\nconst totalRecaudadoNeto = todas\n  .filter(v => v.estado !== 'CANCELADO')\n  .reduce((acc, v) => acc + (v.importe_total || 0), 0);\n\nconst totalUnidades = todas.reduce((acc, v) => acc + (v.cantidad_vendida || 0), 0);\n\nreturn [{\n  json: {\n    fecha_consulta: fechaConsulta,\n    termino_busqueda: terminoBusqueda || null,\n    resumen: {\n      total_operaciones: todas.length,\n      completadas: todas.filter(v => v.estado !== 'CANCELADO').length,\n      recaudacion_total_tienda: totalRecaudadoNeto,\n      unidades_vendidas: totalUnidades,\n      desglose_por_canal: {\n        venta_fisica_tienda: fisicas.length,\n        venta_online_tienda: onlineTienda.length,\n        venta_online_gestores: gestores.length\n      }\n    },\n    colecciones: {\n      venta_fisica_tienda: fisicas,\n      venta_online_tienda: onlineTienda,\n      venta_online_gestores: gestores\n    },\n    ventas: todas\n  }\n}];"
+      },
+      "id": "code-filtrar",
+      "name": "Filtrar Ventas",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        820,
+        0
+      ]
+    },
+    {
+      "id": "sheets-tienda",
+      "name": "Leer Tienda (B:O)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [
+        448,
+        -200
+      ],
+      "parameters": {
+        "operation": "read",
+        "authentication": "oAuth2",
+        "documentId": {
+          "__rl": true,
+          "value": "https://docs.google.com/spreadsheets/d/1nY0D01aEbhkhpeFaJReleqvkBFSZ0b1A3T9T0tPS3BM/edit?gid=359480767#gid=359480767",
+          "mode": "url"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "={{ $json.selectedSheetName }}",
+          "mode": "name"
+        },
+        "options": {
+          "dataLocationOnSheet": {
+            "values": {
+              "rangeDefinition": "specifyRangeA1",
+              "range": "B5:O"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "i5C59wc0zCrpAiAs",
+          "name": "Google Sheets account 7"
+        }
+      }
+    },
+    {
+      "id": "sheets-online",
+      "name": "Leer Online (Q:AF)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "operation": "read",
+        "authentication": "oAuth2",
+        "documentId": {
+          "__rl": true,
+          "value": "https://docs.google.com/spreadsheets/d/1nY0D01aEbhkhpeFaJReleqvkBFSZ0b1A3T9T0tPS3BM/edit?gid=359480767#gid=359480767",
+          "mode": "url"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "={{ $json.selectedSheetName }}",
+          "mode": "name"
+        },
+        "options": {
+          "dataLocationOnSheet": {
+            "values": {
+              "rangeDefinition": "specifyRangeA1",
+              "range": "Q5:AF"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "i5C59wc0zCrpAiAs",
+          "name": "Google Sheets account 7"
+        }
+      }
+    },
+    {
+      "id": "sheets-gestores",
+      "name": "Leer Gestores (AH:AW)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [
+        448,
+        200
+      ],
+      "parameters": {
+        "operation": "read",
+        "authentication": "oAuth2",
+        "documentId": {
+          "__rl": true,
+          "value": "https://docs.google.com/spreadsheets/d/1nY0D01aEbhkhpeFaJReleqvkBFSZ0b1A3T9T0tPS3BM/edit?gid=359480767#gid=359480767",
+          "mode": "url"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "={{ $json.selectedSheetName }}",
+          "mode": "name"
+        },
+        "options": {
+          "dataLocationOnSheet": {
+            "values": {
+              "rangeDefinition": "specifyRangeA1",
+              "range": "AH5:AW"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "i5C59wc0zCrpAiAs",
+          "name": "Google Sheets account 7"
+        }
+      }
+    },
+    {
+      "id": "merge-ventas",
+      "name": "Unir Tablas",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "mode": "append",
+        "numberInputs": 3,
+        "options": {}
+      }
+    },
+    {
+      "id": "mark-tienda",
+      "name": "Marcar Tienda",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        -200
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(it => ({ json: { ...it.json, __tabla: 'venta_fisica_tienda' } }));"
+      }
+    },
+    {
+      "id": "mark-online",
+      "name": "Marcar Online",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(it => ({ json: { ...it.json, __tabla: 'venta_online_tienda' } }));"
+      }
+    },
+    {
+      "id": "mark-gestores",
+      "name": "Marcar Gestores",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        200
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(it => ({ json: { ...it.json, __tabla: 'venta_online_gestores' } }));"
+      }
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Seleccionar Hoja Dinámica",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Seleccionar Hoja Dinámica": {
+      "main": [
+        [
+          {
+            "node": "Leer Tienda (B:O)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Leer Online (Q:AF)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Leer Gestores (AH:AW)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer Tienda (B:O)": {
+      "main": [
+        [
+          {
+            "node": "Marcar Tienda",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer Online (Q:AF)": {
+      "main": [
+        [
+          {
+            "node": "Marcar Online",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer Gestores (AH:AW)": {
+      "main": [
+        [
+          {
+            "node": "Marcar Gestores",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marcar Tienda": {
+      "main": [
+        [
+          {
+            "node": "Unir Tablas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marcar Online": {
+      "main": [
+        [
+          {
+            "node": "Unir Tablas",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Marcar Gestores": {
+      "main": [
+        [
+          {
+            "node": "Unir Tablas",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Unir Tablas": {
+      "main": [
+        [
+          {
+            "node": "Estructurar y Limpiar Ventas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Estructurar y Limpiar Ventas": {
+      "main": [
+        [
+          {
+            "node": "Filtrar Ventas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false,
+    "binaryMode": "separate",
+    "errorWorkflow": "lSGGahgwCN6ttEj4"
+  },
+  "staticData": null,
+  "meta": null,
+  "pinData": {},
+  "versionId": "e4245b10-2f89-41c1-ae65-5a7e5ffcf8d6",
+  "activeVersionId": "e4245b10-2f89-41c1-ae65-5a7e5ffcf8d6",
+  "versionCounter": 419,
+  "triggerCount": 0,
+  "shared": [
+    {
+      "updatedAt": "2026-05-19T19:57:01.331Z",
+      "createdAt": "2026-05-19T19:57:01.331Z",
+      "role": "workflow:owner",
+      "workflowId": "FaaxAYHHfhkB6veq",
+      "projectId": "ms8tH4wh3FFjxTYT",
+      "project": {
+        "updatedAt": "2026-04-10T09:30:13.916Z",
+        "createdAt": "2026-04-10T09:12:09.604Z",
+        "id": "ms8tH4wh3FFjxTYT",
+        "name": "alvaro ruiz <carmayredes@gmail.com>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "creatorId": "51ee2f38-a3fc-4b00-b883-60cca3d92c58"
+      }
+    }
+  ],
+  "tags": [],
+  "activeVersion": {
+    "updatedAt": "2026-11-12T20:32:30.880Z",
+    "createdAt": "2026-11-12T20:32:30.880Z",
+    "versionId": "e4245b10-2f89-41c1-ae65-5a7e5ffcf8d6",
+    "workflowId": "FaaxAYHHfhkB6veq",
+    "nodes": [
+      {
+        "parameters": {},
+        "name": "Execute Workflow Trigger",
+        "type": "n8n-nodes-base.executeWorkflowTrigger",
+        "position": [
+          -64,
+          0
+        ],
+        "typeVersion": 1,
+        "id": "trigger"
+      },
+      {
+        "parameters": {
+          "values": {
+            "string": [
+              {
+                "name": "fecha_consulta",
+                "value": "={{ $json.query && $json.query.match(/^\\b20\\d{2}[-/]\\d{2}[-/]\\d{2}\\b/) ? $json.query : ($json.fecha_consulta || $now.format('yyyy-MM-dd')) }}"
+              },
+              {
+                "name": "termino_busqueda",
+                "value": "={{ $json.query && !$json.query.match(/^\\b20\\d{2}[-/]\\d{2}[-/]\\d{2}\\b/) ? $json.query : ($json.termino_busqueda || '') }}"
+              }
+            ]
+          },
+          "options": {}
+        },
+        "id": "bf2e5cbc-47b7-46f4-9d4a-2a8f613589c9",
+        "name": "default",
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 1,
+        "position": [
+          72,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "// Obtener fecha_consulta de manera estructurada con fallback seguro\nconst targetDateStr = (() => {\n  try {\n    const d = $('Execute Workflow Trigger').item.json.fecha_consulta;\n    if (d) return String(d).trim();\n  } catch (e) {}\n  \n  try {\n    const d = $('default').item.json.fecha_consulta;\n    if (d) return String(d).trim();\n  } catch (e) {}\n  \n  return new Date().toISOString().split('T')[0];\n})();\n\nconst terminoBusqueda = (() => {\n  try {\n    const t = $('Execute Workflow Trigger').item.json.termino_busqueda;\n    if (t !== undefined) return String(t).trim();\n  } catch (e) {}\n  \n  try {\n    const t = $('default').item.json.termino_busqueda;\n    if (t !== undefined) return String(t).trim();\n  } catch (e) {}\n  \n  return \"\";\n})();\n\nlet targetDate = new Date(targetDateStr);\nif (isNaN(targetDate.getTime())) {\n  targetDate = new Date();\n}\n\nconst diasColumnas = ['DOMINGO', 'LUNES', 'MARTES', 'MIERC.', 'JUEVES', 'VIERNES', 'SABADO'];\nconst targetDayOfWeek = diasColumnas[targetDate.getDay()];\n\nlet selectedSheetName = '';\nconst firstWeekStart = new Date(2026, 0, 5);\n\nif (targetDate < firstWeekStart) {\n  selectedSheetName = \"VENTAS 5/1-11/1/26\";\n} else {\n  // Calcular lunes y domingo de la semana correspondiente\n  const day = targetDate.getDay();\n  const diffToMonday = (day === 0 ? -6 : 1 - day);\n  \n  const monday = new Date(targetDate);\n  monday.setDate(targetDate.getDate() + diffToMonday);\n  \n  const sunday = new Date(monday);\n  sunday.setDate(monday.getDate() + 6);\n  \n  const d1 = monday.getDate();\n  const m1 = monday.getMonth() + 1;\n  const d2 = sunday.getDate();\n  const m2 = sunday.getMonth() + 1;\n  const yearShort = String(sunday.getFullYear()).slice(-2); // \"26\"\n  \n  if (d1 === 26 && m1 === 1 && d2 === 1 && m2 === 2) {\n    selectedSheetName = \"VENTA 26/1-1/2/26\";\n  } else {\n    selectedSheetName = `VENTAS ${d1}/${m1}-${d2}/${m2}/${yearShort}`;\n  }\n}\n\nreturn [{\n  json: {\n    fecha_consulta: targetDate.toISOString().split('T')[0],\n    targetDayOfWeek: targetDayOfWeek,\n    termino_busqueda: terminoBusqueda,\n    selectedSheetName: selectedSheetName\n  }\n}];\n"
+        },
+        "id": "seleccionar-hoja-node",
+        "name": "Seleccionar Hoja Dinámica",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          208,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "// =========================================================\n// Estructurar y Limpiar Ventas — Google Sheets semanal\n// Lee las 3 tablas (marcadas con __tabla) y produce un JSON\n// semántico y aplanado: una línea por ítem de venta.\n// Separador de día = fila con nombre de día en la col. #\n// =========================================================\nconst DIAS = ['LUNES','MARTES','MIERCOLES','JUEVES','VIERNES','SABADO','DOMINGO'];\nconst items = $input.all();\n\nconst out = [];\n\nfunction toNum(v) {\n  if (v === undefined || v === null) return 0;\n  const s = String(v).trim();\n  if (!s) return 0;\n  // soporta formato \"1,234\" o \"1234.5\"\n  const n = parseFloat(s.replace(/,/g, ''));\n  return Number.isNaN(n) ? 0 : n;\n}\n\nfunction toInt(v, fallback) {\n  if (v === undefined || v === null) return fallback ?? 0;\n  const s = String(v).trim();\n  if (!s) return fallback ?? 0;\n  const n = parseInt(s, 10);\n  return Number.isNaN(n) ? (fallback ?? 0) : n;\n}\n\nfunction normStr(v) { return String(v ?? '').trim(); }\nfunction toUpper(v) { return normStr(v).toUpperCase(); }\nfunction looksLikeDayMarker(v) { return DIAS.includes(toUpper(v)); }\n\n// Formatear fechas tipo \"11-11-26\"\nfunction normFecha(v) {\n  const s = normStr(v);\n  if (!s) return '';\n  if (/^\\d{4}-/.test(s)) return s;\n  const p = s.split(/[-\\/]/);\n  if (p.length === 3 && p[0].length <= 2) {\n    return `${p[0]}-${p[1]}-${p[2]}`;\n  }\n  return s;\n}\n\nfor (const item of items) {\n  const d = item.json;\n  const tabla = d.__tabla;\n  if (!tabla) continue;\n\n  // Fila separadora de día (llenado completo de la tabla) -> ignorar\n  if (looksLikeDayMarker(d['#'])) continue;\n\n  const producto = toUpper(d.PRODUCTO);\n  const cantidad_raw = d['CT.'];\n  const tieneProducto = !!producto;\n  const tieneMarcaSeccion = !!d['#'] || !!d.FECHA;\n\n  // Fila completamente vacía en esta tabla (solo espacios) -> ignorar\n  if (!tieneProducto && !cantidad_raw && !d.HORA && !d.FECHA && !d['#']) continue;\n\n  if (!tieneProducto) continue;\n\n  const common = {\n    tabla,\n    numero_operacion: toInt(d['#'], null),\n    hora: normStr(d.HORA),\n    fecha: normFecha(d.FECHA),\n    producto,\n    cantidad_enviada: toInt(d['CT.'], 0),\n    cantidad_devuelta: toInt(d['RT'], 0),\n    cantidad_vendida: toInt(d['FIN.'], 0),\n    descuento: toNum(d['DESCUENTO']),\n    precio_unitario: toNum(d['P. TIENDA']),\n    importe_total: toNum(d['IMPORTE T.']),\n    total_pedido: toNum(d['TOTAL COM.']) || null,\n    notas: normStr(d['NOTAS']) || null,\n    estado: normStr(d.ESTADO).toUpperCase() || 'COMPLETADO',\n  };\n\n  if (tabla === 'venta_fisica_tienda') {\n    out.push({\n      ...common,\n      cliente: normStr(d.NOMBRE),\n      telefono: normStr(d.TELEFONO),\n      // venta física no tiene RT/FIN (domicilio) — se omiten\n      cantidad_enviada: common.cantidad_enviada,\n      cantidad_devuelta: 0,\n      cantidad_vendida: common.cantidad_enviada,\n    });\n  } else if (tabla === 'venta_online_tienda') {\n    out.push({\n      ...common,\n      cliente: normStr(d.NOMBRE),\n      telefono: normStr(d.TELEFONO),\n      mensajero: normStr(d.MENSAJERO),\n    });\n  } else if (tabla === 'venta_online_gestores') {\n    out.push({\n      ...common,\n      gestor: normStr(d.GESTOR),\n      mensajero: normStr(d.MENSAJERO),\n      precio_gestor: toNum(d['P.GESTOR']),\n      importe_gestor: toNum(d['IMPORTE G.']),\n      ganancia_gestor: toNum(d['G. GESTOR']),\n    });\n  }\n}\n\n// Detectar tickets multi-producto: mismo (tabla, hora, fecha, cliente/gestor, telefono)\n//  → llevan TOTAL COM. solo en la primera línea; el modelo lo verá como número de orden completa.\n// Segunda línea en adelante: arrastrar el contexto (fecha, hora, cliente, mensajero, estado).\nconst lastCtx = {};\nfor (const row of out) {\n  if (row.fecha || row.hora || row.numero_operacion) {\n    lastCtx[row.tabla] = {\n      fecha: row.fecha,\n      hora: row.hora,\n      numero_operacion: row.numero_operacion,\n      cliente: row.cliente,\n      gestor: row.gestor,\n      telefono: row.telefono,\n      mensajero: row.mensajero,\n      estado: row.estado,\n      total_pedido: row.total_pedido,\n    };\n  } else {\n    const ctx = lastCtx[row.tabla];\n    if (ctx) {\n      row.fecha = row.fecha || ctx.fecha;\n      row.hora = row.hora || ctx.hora;\n      row.numero_operacion = row.numero_operacion || ctx.numero_operacion;\n      row.cliente = row.cliente || ctx.cliente;\n      row.gestor = row.gestor || ctx.gestor;\n      row.telefono = row.telefono || ctx.telefono;\n      row.mensajero = row.mensajero || ctx.mensajero;\n      row.estado = row.estado || ctx.estado;\n      if (row.total_pedido == null) row.total_pedido = ctx.total_pedido;\n    }\n  }\n}\n\nreturn [{\n  json: {\n    colecciones: {\n      venta_fisica_tienda: out.filter(v => v.tabla === 'venta_fisica_tienda'),\n      venta_online_tienda: out.filter(v => v.tabla === 'venta_online_tienda'),\n      venta_online_gestores: out.filter(v => v.tabla === 'venta_online_gestores'),\n    },\n    total_ventas_extraidas: out.length,\n  }\n}];"
+        },
+        "id": "code-estructurar",
+        "name": "Estructurar y Limpiar Ventas",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          620,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "const selectorNode = $('Seleccionar Hoja Dinámica').item.json;\nconst fechaConsulta = selectorNode.fecha_consulta; // YYYY-MM-DD\nconst terminoBusqueda = (selectorNode.termino_busqueda || '').toLowerCase().trim();\n\nconst inputData = $input.first().json;\nconst colecciones = inputData.colecciones || {\n  venta_fisica_tienda: [],\n  venta_online_tienda: [],\n  venta_online_gestores: []\n};\n\nconst parts = fechaConsulta.split('-');\nconst target_dd_mm_yy = `${parts[2]}-${parts[1]}-${parts[0].slice(-2)}`;     // \"11-11-26\"\nconst target_dd_mm_yyyy = `${parts[2]}-${parts[1]}-${parts[0]}`;            // \"11-11-2026\"\n\nfunction matchesDate(dateStr) {\n  if (!dateStr) return false;\n  const s = String(dateStr).trim();\n  return s === target_dd_mm_yy || s === target_dd_mm_yyyy || s === fechaConsulta;\n}\n\nconst normalizeStr = (str) => {\n  if (!str) return '';\n  return String(str).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase();\n};\n\nconst terminoNorm = normalizeStr(terminoBusqueda);\n\nfunction matchesTerm(v) {\n  if (!terminoNorm) return true;\n  const txt = normalizeStr([\n    v.producto, v.cliente, v.gestor, v.telefono, v.mensajero, v.numero_operacion, v.fecha\n  ].filter(Boolean).join(' '));\n  return txt.includes(terminoNorm);\n}\n\nconst fisicas = colecciones.venta_fisica_tienda.filter(v => matchesDate(v.fecha) && matchesTerm(v));\nconst onlineTienda = colecciones.venta_online_tienda.filter(v => matchesDate(v.fecha) && matchesTerm(v));\nconst gestores = colecciones.venta_online_gestores.filter(v => matchesDate(v.fecha) && matchesTerm(v));\n\nconst todas = [...fisicas, ...onlineTienda, ...gestores];\n\nconst totalRecaudadoNeto = todas\n  .filter(v => v.estado !== 'CANCELADO')\n  .reduce((acc, v) => acc + (v.importe_total || 0), 0);\n\nconst totalUnidades = todas.reduce((acc, v) => acc + (v.cantidad_vendida || 0), 0);\n\nreturn [{\n  json: {\n    fecha_consulta: fechaConsulta,\n    termino_busqueda: terminoBusqueda || null,\n    resumen: {\n      total_operaciones: todas.length,\n      completadas: todas.filter(v => v.estado !== 'CANCELADO').length,\n      recaudacion_total_tienda: totalRecaudadoNeto,\n      unidades_vendidas: totalUnidades,\n      desglose_por_canal: {\n        venta_fisica_tienda: fisicas.length,\n        venta_online_tienda: onlineTienda.length,\n        venta_online_gestores: gestores.length\n      }\n    },\n    colecciones: {\n      venta_fisica_tienda: fisicas,\n      venta_online_tienda: onlineTienda,\n      venta_online_gestores: gestores\n    },\n    ventas: todas\n  }\n}];"
+        },
+        "id": "code-filtrar",
+        "name": "Filtrar Ventas",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          820,
+          0
+        ]
+      },
+      {
+        "id": "sheets-tienda",
+        "name": "Leer Tienda (B:O)",
+        "type": "n8n-nodes-base.googleSheets",
+        "typeVersion": 4,
+        "position": [
+          448,
+          -200
+        ],
+        "parameters": {
+          "operation": "read",
+          "authentication": "oAuth2",
+          "documentId": {
+            "__rl": true,
+            "value": "https://docs.google.com/spreadsheets/d/1nY0D01aEbhkhpeFaJReleqvkBFSZ0b1A3T9T0tPS3BM/edit?gid=359480767#gid=359480767",
+            "mode": "url"
+          },
+          "sheetName": {
+            "__rl": true,
+            "value": "={{ $json.selectedSheetName }}",
+            "mode": "name"
+          },
+          "options": {
+            "dataLocationOnSheet": {
+              "values": {
+                "rangeDefinition": "specifyRangeA1",
+                "range": "B5:O"
+              }
+            }
+          }
+        },
+        "credentials": {
+          "googleSheetsOAuth2Api": {
+            "id": "i5C59wc0zCrpAiAs",
+            "name": "Google Sheets account 7"
+          }
+        }
+      },
+      {
+        "id": "sheets-online",
+        "name": "Leer Online (Q:AF)",
+        "type": "n8n-nodes-base.googleSheets",
+        "typeVersion": 4,
+        "position": [
+          448,
+          0
+        ],
+        "parameters": {
+          "operation": "read",
+          "authentication": "oAuth2",
+          "documentId": {
+            "__rl": true,
+            "value": "https://docs.google.com/spreadsheets/d/1nY0D01aEbhkhpeFaJReleqvkBFSZ0b1A3T9T0tPS3BM/edit?gid=359480767#gid=359480767",
+            "mode": "url"
+          },
+          "sheetName": {
+            "__rl": true,
+            "value": "={{ $json.selectedSheetName }}",
+            "mode": "name"
+          },
+          "options": {
+            "dataLocationOnSheet": {
+              "values": {
+                "rangeDefinition": "specifyRangeA1",
+                "range": "Q5:AF"
+              }
+            }
+          }
+        },
+        "credentials": {
+          "googleSheetsOAuth2Api": {
+            "id": "i5C59wc0zCrpAiAs",
+            "name": "Google Sheets account 7"
+          }
+        }
+      },
+      {
+        "id": "sheets-gestores",
+        "name": "Leer Gestores (AH:AW)",
+        "type": "n8n-nodes-base.googleSheets",
+        "typeVersion": 4,
+        "position": [
+          448,
+          200
+        ],
+        "parameters": {
+          "operation": "read",
+          "authentication": "oAuth2",
+          "documentId": {
+            "__rl": true,
+            "value": "https://docs.google.com/spreadsheets/d/1nY0D01aEbhkhpeFaJReleqvkBFSZ0b1A3T9T0tPS3BM/edit?gid=359480767#gid=359480767",
+            "mode": "url"
+          },
+          "sheetName": {
+            "__rl": true,
+            "value": "={{ $json.selectedSheetName }}",
+            "mode": "name"
+          },
+          "options": {
+            "dataLocationOnSheet": {
+              "values": {
+                "rangeDefinition": "specifyRangeA1",
+                "range": "AH5:AW"
+              }
+            }
+          }
+        },
+        "credentials": {
+          "googleSheetsOAuth2Api": {
+            "id": "i5C59wc0zCrpAiAs",
+            "name": "Google Sheets account 7"
+          }
+        }
+      },
+      {
+        "id": "merge-ventas",
+        "name": "Unir Tablas",
+        "type": "n8n-nodes-base.merge",
+        "typeVersion": 3,
+        "position": [
+          880,
+          0
+        ],
+        "parameters": {
+          "mode": "append",
+          "numberInputs": 3,
+          "options": {}
+        }
+      },
+      {
+        "id": "mark-tienda",
+        "name": "Marcar Tienda",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          680,
+          -200
+        ],
+        "parameters": {
+          "jsCode": "return $input.all().map(it => ({ json: { ...it.json, __tabla: 'venta_fisica_tienda' } }));"
+        }
+      },
+      {
+        "id": "mark-online",
+        "name": "Marcar Online",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          680,
+          0
+        ],
+        "parameters": {
+          "jsCode": "return $input.all().map(it => ({ json: { ...it.json, __tabla: 'venta_online_tienda' } }));"
+        }
+      },
+      {
+        "id": "mark-gestores",
+        "name": "Marcar Gestores",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          680,
+          200
+        ],
+        "parameters": {
+          "jsCode": "return $input.all().map(it => ({ json: { ...it.json, __tabla: 'venta_online_gestores' } }));"
+        }
+      }
+    ],
+    "connections": {
+      "Execute Workflow Trigger": {
+        "main": [
+          [
+            {
+              "node": "Seleccionar Hoja Dinámica",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Seleccionar Hoja Dinámica": {
+        "main": [
+          [
+            {
+              "node": "Leer Tienda (B:O)",
+              "type": "main",
+              "index": 0
+            },
+            {
+              "node": "Leer Online (Q:AF)",
+              "type": "main",
+              "index": 0
+            },
+            {
+              "node": "Leer Gestores (AH:AW)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Leer Tienda (B:O)": {
+        "main": [
+          [
+            {
+              "node": "Marcar Tienda",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Leer Online (Q:AF)": {
+        "main": [
+          [
+            {
+              "node": "Marcar Online",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Leer Gestores (AH:AW)": {
+        "main": [
+          [
+            {
+              "node": "Marcar Gestores",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Marcar Tienda": {
+        "main": [
+          [
+            {
+              "node": "Unir Tablas",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Marcar Online": {
+        "main": [
+          [
+            {
+              "node": "Unir Tablas",
+              "type": "main",
+              "index": 1
+            }
+          ]
+        ]
+      },
+      "Marcar Gestores": {
+        "main": [
+          [
+            {
+              "node": "Unir Tablas",
+              "type": "main",
+              "index": 2
+            }
+          ]
+        ]
+      },
+      "Unir Tablas": {
+        "main": [
+          [
+            {
+              "node": "Estructurar y Limpiar Ventas",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Estructurar y Limpiar Ventas": {
+        "main": [
+          [
+            {
+              "node": "Filtrar Ventas",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "authors": "alvaro ruiz",
+    "name": null,
+    "description": null,
+    "autosaved": false,
+    "workflowPublishHistory": [
+      {
+        "createdAt": "2026-11-12T20:32:30.968Z",
+        "id": 1482,
+        "workflowId": "FaaxAYHHfhkB6veq",
+        "versionId": "e4245b10-2f89-41c1-ae65-5a7e5ffcf8d6",
+        "event": "deactivated",
+        "userId": "51ee2f38-a3fc-4b00-b883-60cca3d92c58"
+      },
+      {
+        "createdAt": "2026-11-12T20:32:31.545Z",
+        "id": 1483,
+        "workflowId": "FaaxAYHHfhkB6veq",
+        "versionId": "e4245b10-2f89-41c1-ae65-5a7e5ffcf8d6",
+        "event": "activated",
+        "userId": "51ee2f38-a3fc-4b00-b883-60cca3d92c58"
+      }
+    ]
+  }
+}

@@ -1,0 +1,285 @@
+{
+  "updatedAt": "2026-12-08T15:35:37.038Z",
+  "createdAt": "2026-12-04T20:07:46.201Z",
+  "id": "9walSTm7HQZNFTBw",
+  "name": "Herramienta: Registro de Trabajo (Admin)",
+  "description": null,
+  "active": true,
+  "isArchived": false,
+  "nodes": [
+    {
+      "id": "trigger_worklog",
+      "name": "Execute Workflow Trigger",
+      "parameters": {},
+      "position": [
+        0,
+        300
+      ],
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1
+    },
+    {
+      "id": "code_worklog_logic",
+      "name": "Registro Trabajo Logic",
+      "parameters": {
+        "jsCode": "let input = $input.item.json;\n\nif (input.query && typeof input.query === 'string') {\n  let q = input.query.trim();\n  if ((q.startsWith(\"'\") && q.endsWith(\"'\")) || (q.startsWith('\"') && q.endsWith('\"'))) {\n    q = q.slice(1, -1).trim();\n  }\n  try {\n    const parsed = JSON.parse(q);\n    if (typeof parsed === 'object' && parsed !== null) {\n      input = { ...input, ...parsed };\n    }\n  } catch(e) {}\n}\n\nconst requesterRole = (input.requesterRole || '').toLowerCase().trim();\nconst requesterSlug = (input.requesterSlug || '').toLowerCase().trim();\nconst activeSlug = requesterSlug || 'alvaro';\nconst isAdmin = requesterRole === 'admin' || activeSlug === 'alvaro' || activeSlug === 'betty';\n\nif (!isAdmin) {\n  return [{\n    json: {\n      accessValid: false,\n      errorMsg: 'Acceso denegado: el registro de trabajo es exclusivo del Administrador.'\n    }\n  }];\n}\n\nconst rawAction = (input.action || '').toLowerCase().trim();\nconst actividad = (input.actividad || input.nota || input.descripcion || input.tarea || input.query || '').trim();\nconst proyecto = (input.proyecto || input.categoria || 'General').trim() || 'General';\nconst now = new Date();\nconst todayStr = now.toLocaleDateString('en-CA', { timeZone: 'America/Havana' });\nconst timeStr = now.toLocaleTimeString('en-GB', { timeZone: 'America/Havana', hour: '2-digit', minute: '2-digit', hour12: false });\n\nconst fechaExplicit = (input.fecha || input.date || '').trim();\nconst fecha = /^\\d{4}-\\d{2}-\\d{2}$/.test(fechaExplicit) ? fechaExplicit : todayStr;\nconst dias = parseInt(input.dias || input.days || '7', 10) || 7;\nconst verTodo = Boolean(input.todo === true || rawAction === 'todo');\n\nlet actionType = 'consultar';\nif (rawAction.includes('registr') || rawAction.includes('anotar') || rawAction.includes('agregar') || rawAction.includes('add') || rawAction.includes('log')) {\n  actionType = 'registrar';\n} else if (rawAction.includes('elimin') || rawAction.includes('borr') || rawAction.includes('delete') || rawAction.includes('remove')) {\n  actionType = 'eliminar';\n} else if (!rawAction && actividad) {\n  actionType = 'registrar';\n}\n\nreturn [{\n  json: {\n    accessValid: true,\n    actionType,\n    fecha,\n    fechaExplicita: Boolean(fechaExplicit),\n    hora: timeStr,\n    proyecto,\n    actividad,\n    dias,\n    verTodo,\n    adminName: activeSlug === 'betty' ? 'Betty' : 'Álvaro',\n    filePath: `/home/carmay-dev/usuarios/${activeSlug}_registro_trabajo.md`\n  }\n}];"
+      },
+      "position": [
+        240,
+        300
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "if_admin_valid",
+      "name": "¿Acceso Admin Válido?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c_admin",
+              "leftValue": "={{ $json.accessValid }}",
+              "operator": {
+                "operation": "equals",
+                "type": "boolean"
+              },
+              "rightValue": true
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          }
+        }
+      },
+      "position": [
+        480,
+        300
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "http_read_worklog",
+      "name": "Leer Registro Trabajo",
+      "parameters": {
+        "jsonBody": "={{ JSON.stringify({ path: $json.filePath }) }}",
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "http://172.16.1.1:3008/read_file"
+      },
+      "position": [
+        720,
+        240
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "code_apply_worklog",
+      "name": "Aplicar Cambio en Registro",
+      "parameters": {
+        "jsCode": "const prev = $('Registro Trabajo Logic').item.json;\nconst readRes = $input.item.json;\nconst fileMissing = Boolean(readRes.error);\nlet content = fileMissing ? '' : (readRes.content || '');\n\nlet statusMsg = '';\nlet requiresWrite = false;\nlet viewContent = '';\n\nfunction parseSections(md) {\n  const lines = md.split('\\n');\n  const sections = [];\n  let current = null;\n  for (const line of lines) {\n    const m = line.match(/^##\\s+(\\d{4}-\\d{2}-\\d{2})\\s*$/);\n    if (m) {\n      current = { date: m[1], lines: [] };\n      sections.push(current);\n    } else if (current) {\n      current.lines.push(line);\n    }\n  }\n  return sections;\n}\n\nfunction buildMarkdown(sections) {\n  sections.sort((a, b) => a.date.localeCompare(b.date));\n  const blocks = sections\n    .filter(s => s.lines.some(l => l.trim() !== ''))\n    .map(s => `## ${s.date}\\n${s.lines.join('\\n').trim()}`);\n  const ownerLabel = prev.adminName || 'Álvaro';\n  if (blocks.length === 0) {\n    return `# Registro de Trabajo — ${ownerLabel}\\n`;\n  }\n  return `# Registro de Trabajo — ${ownerLabel}\\n\\n${blocks.join('\\n\\n')}\\n`;\n}\n\nif (prev.actionType === 'registrar') {\n  if (!prev.actividad) {\n    statusMsg = 'Error: No se especificó la actividad a registrar.';\n  } else {\n    const sections = parseSections(content);\n    let sec = sections.find(s => s.date === prev.fecha);\n    if (!sec) {\n      sec = { date: prev.fecha, lines: [] };\n      sections.push(sec);\n    }\n    const entry = `- **${prev.hora}** [${prev.proyecto}] ${prev.actividad}`;\n    sec.lines.push(entry);\n    content = buildMarkdown(sections);\n    requiresWrite = true;\n    statusMsg = `Registrado el ${prev.fecha} a las ${prev.hora} [${prev.proyecto}]: \"${prev.actividad}\"`;\n    viewContent = `## ${prev.fecha}\\n${sec.lines.join('\\n').trim()}`;\n  }\n} else if (prev.actionType === 'consultar') {\n  if (fileMissing || !content.trim()) {\n    statusMsg = 'Aún no hay actividades registradas en tu historial de trabajo.';\n  } else {\n    const sections = parseSections(content).sort((a, b) => a.date.localeCompare(b.date));\n    if (prev.verTodo) {\n      viewContent = content.trim();\n      statusMsg = `Mostrando registro completo (${sections.length} día(s)).`;\n    } else if (prev.fechaExplicita) {\n      const sec = sections.find(s => s.date === prev.fecha);\n      if (sec) {\n        viewContent = `## ${sec.date}\\n${sec.lines.join('\\n').trim()}`;\n        statusMsg = `Registro del ${prev.fecha}:`;\n      } else {\n        statusMsg = `No hay actividades registradas para la fecha ${prev.fecha}.`;\n      }\n    } else {\n      const recent = sections.slice(-prev.dias);\n      viewContent = recent.map(s => `## ${s.date}\\n${s.lines.join('\\n').trim()}`).join('\\n\\n');\n      statusMsg = `Mostrando los últimos ${recent.length} día(s) registrados:`;\n    }\n  }\n} else if (prev.actionType === 'eliminar') {\n  if (!prev.actividad) {\n    statusMsg = 'Error: Especifica qué entrada deseas eliminar.';\n  } else if (fileMissing || !content.trim()) {\n    statusMsg = 'No hay actividades registradas todavía.';\n  } else {\n    const sections = parseSections(content);\n    const sec = sections.find(s => s.date === prev.fecha);\n    if (!sec) {\n      statusMsg = `No hay entradas registradas el ${prev.fecha}.`;\n    } else {\n      const needle = prev.actividad.toLowerCase();\n      const before = sec.lines.length;\n      sec.lines = sec.lines.filter(l => !l.toLowerCase().includes(needle));\n      if (sec.lines.length !== before) {\n        content = buildMarkdown(sections);\n        requiresWrite = true;\n        statusMsg = `Entrada eliminada del ${prev.fecha} (\"${prev.actividad}\").`;\n        viewContent = sec.lines.length ? `## ${sec.date}\\n${sec.lines.join('\\n').trim()}` : '';\n      } else {\n        statusMsg = `No se encontró ninguna entrada que coincida con \"${prev.actividad}\" en ${prev.fecha}.`;\n      }\n    }\n  }\n}\n\nreturn [{\n  json: {\n    requiresWrite,\n    content,\n    filePath: prev.filePath,\n    fecha: prev.fecha,\n    statusMsg,\n    viewContent\n  }\n}];"
+      },
+      "position": [
+        960,
+        240
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "if_write_worklog",
+      "name": "¿Requiere Guardar?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c_write",
+              "leftValue": "={{ $json.requiresWrite }}",
+              "operator": {
+                "operation": "equals",
+                "type": "boolean"
+              },
+              "rightValue": true
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          }
+        }
+      },
+      "position": [
+        1200,
+        240
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "http_write_worklog",
+      "name": "Guardar Registro Trabajo",
+      "parameters": {
+        "jsonBody": "={{ JSON.stringify({ path: $json.filePath, content: $json.content }) }}",
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "http://172.16.1.1:3008/write_file"
+      },
+      "position": [
+        1440,
+        180
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2
+    },
+    {
+      "id": "code_result_worklog",
+      "name": "Respuesta Final Registro",
+      "parameters": {
+        "jsCode": "const logic = $('Registro Trabajo Logic').item.json;\nif (!logic.accessValid) {\n  return [{\n    json: {\n      resultado: logic.errorMsg,\n      registro: ''\n    }\n  }];\n}\nconst data = $('Aplicar Cambio en Registro').item.json;\nreturn [{\n  json: {\n    resultado: data.statusMsg,\n    fecha: data.fecha,\n    registro: data.viewContent\n  }\n}];"
+      },
+      "position": [
+        1680,
+        300
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    }
+  ],
+  "connections": {
+    "Aplicar Cambio en Registro": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "¿Requiere Guardar?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Registro Trabajo Logic",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Guardar Registro Trabajo": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Respuesta Final Registro",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Leer Registro Trabajo": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Aplicar Cambio en Registro",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Registro Trabajo Logic": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "¿Acceso Admin Válido?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "¿Acceso Admin Válido?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Leer Registro Trabajo",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Respuesta Final Registro",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "¿Requiere Guardar?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Guardar Registro Trabajo",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Respuesta Final Registro",
+            "type": "main"
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "lSGGahgwCN6ttEj4",
+    "availableInMCP": true
+  },
+  "staticData": null,
+  "meta": null,
+  "pinData": null,
+  "versionId": "16e49fcc-0d69-44bc-af38-a2672265dbae",
+  "activeVersionId": "16e49fcc-0d69-44bc-af38-a2672265dbae",
+  "versionCounter": 11,
+  "triggerCount": 0,
+  "shared": [
+    {
+      "updatedAt": "2026-12-04T20:07:46.201Z",
+      "createdAt": "2026-12-04T20:07:46.201Z",
+      "role": "workflow:owner",
+      "workflowId": "9walSTm7HQZNFTBw",
+      "projectId": "ms8tH4wh3FFjxTYT",
+      "project": {
+        "updatedAt": "2026-04-10T09:30:13.916Z",
+        "createdAt": "2026-04-10T09:12:09.604Z",
+        "id": "ms8tH4wh3FFjxTYT",
+        "name": "alvaro ruiz <carmayredes@gmail.com>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "creatorId": "51ee2f38-a3fc-4b00-b883-60cca3d92c58"
+      }
+    }
+  ],
+  "tags": []
+}

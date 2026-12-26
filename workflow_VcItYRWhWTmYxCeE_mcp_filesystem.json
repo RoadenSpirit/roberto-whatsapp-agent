@@ -1,0 +1,88 @@
+{
+  "id": "VcItYRWhWTmYxCeE",
+  "name": "Herramienta: MCP Filesystem Host",
+  "active": true,
+  "isArchived": false,
+  "tags": [],
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "lSGGahgwCN6ttEj4",
+    "availableInMCP": true
+  },
+  "createdAt": "2026-11-10T18:40:38.380Z",
+  "updatedAt": "2026-12-03T20:32:33.629Z",
+  "activeVersionId": "d1138f9a-1c15-4d97-bce1-e627047506b9",
+  "versionCreatedAt": "2026-12-03T20:32:33.632Z",
+  "versionName": null,
+  "nodes": [
+    {
+      "id": "trigger",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "router_code",
+      "name": "Preparar Peticion MCP",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Entrada: el agente puede pasar propiedades sueltas o un string JSON dentro de query\nlet input = $input.item.json;\n\n// Si el agente empaquetó todo dentro de query como string JSON:\nif (input.query && typeof input.query === 'string') {\n  try {\n    const parsed = JSON.parse(input.query);\n    if (typeof parsed === 'object' && parsed !== null) {\n      input = { ...input, ...parsed };\n    }\n  } catch(e) {}\n}\n\nconst action = (input.action || '').toLowerCase().trim();\nconst targetPath = input.path || '';\n\nlet endpoint = 'list_directory';\nlet body = { path: targetPath };\n\nif (action === 'execute_command' || action === 'exec' || action === 'bash' || action === 'cmd' || input.command) {\n  endpoint = 'execute_command';\n  body = {\n    command: input.command || input.query || targetPath,\n    workdir: input.workdir || input.cwd || '/home/carmay-dev'\n  };\n} else if (action === 'read_file' || action === 'read') {\n  endpoint = 'read_file';\n  body = { path: targetPath };\n} else if (action === 'list_directory' || action === 'list' || action === 'ls') {\n  endpoint = 'list_directory';\n  body = { path: targetPath };\n} else if (action === 'search_files' || action === 'find' || action === 'search') {\n  endpoint = 'search_files';\n  body = { path: targetPath, query: input.query || input.pattern || targetPath };\n} else if (action === 'write_file' || action === 'write') {\n  endpoint = 'write_file';\n  body = { path: targetPath, content: input.content || '' };\n}\n\nreturn [{\n  json: {\n    endpoint: endpoint,\n    requestBody: body\n  }\n}];"
+      }
+    },
+    {
+      "id": "http_request",
+      "name": "Consultar Bridge MCP",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://172.16.1.1:3008/{{ $json.endpoint }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.requestBody) }}",
+        "options": {
+          "timeout": 310000
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Preparar Peticion MCP",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar Peticion MCP": {
+      "main": [
+        [
+          {
+            "node": "Consultar Bridge MCP",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

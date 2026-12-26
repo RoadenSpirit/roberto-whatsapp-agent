@@ -1,0 +1,237 @@
+{
+  "updatedAt": "2026-11-10T19:13:31.292Z",
+  "createdAt": "2026-05-19T19:02:05.061Z",
+  "id": "IC4wXZ3a5FqkrBAh",
+  "name": "Herramienta: Buscar en Inventario",
+  "description": null,
+  "active": true,
+  "isArchived": false,
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "trigger",
+      "typeVersion": 1,
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "serviceAccount",
+        "documentId": {
+          "__rl": true,
+          "value": "https://docs.google.com/spreadsheets/d/1LbjE6NzELt5e_bi02DgLeOojJh_v2WIyuvaGu3fm3hU/edit?gid=969974582#gid=969974582",
+          "mode": "url",
+          "__regex": "https:\\/\\/(?:drive|docs)\\.google\\.com(?:\\/.*|)\\/d\\/([0-9a-zA-Z\\-_]+)(?:\\/.*|)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "https://docs.google.com/spreadsheets/d/1LbjE6NzELt5e_bi02DgLeOojJh_v2WIyuvaGu3fm3hU/edit?gid=969974582#gid=969974582",
+          "mode": "url"
+        },
+        "options": {}
+      },
+      "typeVersion": 4,
+      "id": "sheets",
+      "name": "Leer Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "position": [
+        208,
+        0
+      ],
+      "credentials": {
+        "googleApi": {
+          "id": "j7hN33tnv2xadMZJ",
+          "name": "Google Sheets account 4"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const triggerData = $('Execute Workflow Trigger').item.json || {};\nconst rawQuery = (triggerData.query || '').trim();\nconst returnAllExplicit = triggerData.return_all === true || triggerData.ver_todo === true || rawQuery.toLowerCase() === '__todo__';\n\n// Helper para quitar tildes y normalizar\nconst normalizeStr = (str) => {\n  return str.normalize(\"NFD\").replace(/[\\u0300-\\u036f]/g, \"\").toLowerCase();\n};\n\nfunction levenshtein(a, b) {\n  if (a.length === 0) return b.length;\n  if (b.length === 0) return a.length;\n  const matrix = [];\n  for (let i = 0; i <= b.length; i++) { matrix[i] = [i]; }\n  for (let j = 0; j <= a.length; j++) { matrix[0][j] = j; }\n  for (let i = 1; i <= b.length; i++) {\n    for (let j = 1; j <= a.length; j++) {\n      if (b.charAt(i-1) === a.charAt(j-1)) {\n        matrix[i][j] = matrix[i-1][j-1];\n      } else {\n        matrix[i][j] = Math.min(matrix[i-1][j-1] + 1, Math.min(matrix[i][j-1] + 1, matrix[i-1][j] + 1));\n      }\n    }\n  }\n  return matrix[b.length][a.length];\n}\n\nfunction similarity(s1, s2) {\n  let longer = s1;\n  let shorter = s2;\n  if (s1.length < s2.length) { longer = s2; shorter = s1; }\n  let longerLength = longer.length;\n  if (longerLength === 0) return 1.0;\n  return (longerLength - levenshtein(longer, shorter)) / parseFloat(longerLength);\n}\n\nconst queryNormalized = normalizeStr(rawQuery);\nconst queryWords = queryNormalized.split(/\\s+/).filter(w => w.length > 0);\n\n// REGLA ESTRICTA: Si la consulta está vacía y NO se solicitó explícitamente ver todo el inventario, NO devolver nada.\nif (queryWords.length === 0 && !returnAllExplicit) {\n  return [{\n    json: {\n      result: \"Debes especificar un término de búsqueda válido para consultar el inventario (ejemplo: 'pulóver', 'pantalón'). Si requieres volcar el inventario completo, envía explícitamente el parámetro return_all: true.\"\n    }\n  }];\n}\n\nlet result = returnAllExplicit \n  ? 'Inventario completo cargado:\\n' \n  : `Resultados de la búsqueda para \"${rawQuery}\" (coincidencias >70% de similitud):\\n`;\n\nlet found = 0;\n\nfor (const item of $input.all()) {\n  const nombre = item.json.PRODUCTO || item.json.NOMBRE || item.json.Nombre || 'Desconocido';\n  if (nombre === 'Desconocido') continue;\n\n  let isMatch = returnAllExplicit;\n\n  if (!isMatch && queryWords.length > 0) {\n    const nombreNormalized = normalizeStr(nombre);\n    const nombreWords = nombreNormalized.split(/\\s+/).filter(w => w.length > 0);\n    \n    isMatch = true;\n    for (const qWord of queryWords) {\n      let bestSim = 0;\n      for (const nWord of nombreWords) {\n         const sim = nWord.includes(qWord) ? 1.0 : similarity(qWord, nWord);\n         if (sim > bestSim) bestSim = sim;\n      }\n      if (bestSim < 0.70) {\n        isMatch = false;\n        break;\n      }\n    }\n  }\n\n  if (isMatch) {\n    const precioCUP = item.json['ACTUAL CUP'] || item.json['PRECIO CUP'] || item.json.Precio || 'No disponible';\n    let stock = 0;\n    if (item.json.STOCK !== undefined) stock = item.json.STOCK;\n    else if (item.json.ESTADO !== undefined) stock = item.json.ESTADO;\n\n    let tallasStr = item.json.TALLAS || item.json.Tallas || '';\n    if (!tallasStr) {\n      let tallasList = [];\n      for (let i = 1; i <= 9; i++) {\n        if (item.json[`T${i}`]) tallasList.push(item.json[`T${i}`]);\n      }\n      tallasStr = tallasList.join(', ') || 'N/A';\n    }\n\n    result += `- ${nombre} (Tallas: ${tallasStr}) | Precio: ${precioCUP} CUP | Stock/Estado: ${stock}\\n`;\n    found++;\n  }\n}\n\nif (found === 0) {\n  result = 'No se encontraron productos en el inventario que coincidan con la búsqueda: ' + rawQuery;\n}\n\nreturn [{ json: { result: result, total_encontrados: found } }];\n"
+      },
+      "id": "code",
+      "typeVersion": 2,
+      "name": "Filtrar y Estructurar",
+      "type": "n8n-nodes-base.code",
+      "position": [
+        400,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Leer Google Sheets",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Leer Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Filtrar y Estructurar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false,
+    "binaryMode": "separate",
+    "errorWorkflow": "lSGGahgwCN6ttEj4"
+  },
+  "staticData": null,
+  "meta": null,
+  "pinData": {},
+  "versionId": "c1aa059d-296f-4b6e-a535-27b8098b1198",
+  "activeVersionId": "c1aa059d-296f-4b6e-a535-27b8098b1198",
+  "versionCounter": 120,
+  "triggerCount": 0,
+  "shared": [
+    {
+      "updatedAt": "2026-05-19T19:02:05.061Z",
+      "createdAt": "2026-05-19T19:02:05.061Z",
+      "role": "workflow:owner",
+      "workflowId": "IC4wXZ3a5FqkrBAh",
+      "projectId": "ms8tH4wh3FFjxTYT",
+      "project": {
+        "updatedAt": "2026-04-10T09:30:13.916Z",
+        "createdAt": "2026-04-10T09:12:09.604Z",
+        "id": "ms8tH4wh3FFjxTYT",
+        "name": "alvaro ruiz <carmayredes@gmail.com>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "creatorId": "51ee2f38-a3fc-4b00-b883-60cca3d92c58"
+      }
+    }
+  ],
+  "tags": [],
+  "activeVersion": {
+    "updatedAt": "2026-11-10T19:13:31.294Z",
+    "createdAt": "2026-11-10T19:13:31.294Z",
+    "versionId": "c1aa059d-296f-4b6e-a535-27b8098b1198",
+    "workflowId": "IC4wXZ3a5FqkrBAh",
+    "nodes": [
+      {
+        "parameters": {},
+        "id": "trigger",
+        "typeVersion": 1,
+        "name": "Execute Workflow Trigger",
+        "type": "n8n-nodes-base.executeWorkflowTrigger",
+        "position": [
+          0,
+          0
+        ]
+      },
+      {
+        "parameters": {
+          "authentication": "serviceAccount",
+          "documentId": {
+            "__rl": true,
+            "value": "https://docs.google.com/spreadsheets/d/1LbjE6NzELt5e_bi02DgLeOojJh_v2WIyuvaGu3fm3hU/edit?gid=969974582#gid=969974582",
+            "mode": "url",
+            "__regex": "https:\\/\\/(?:drive|docs)\\.google\\.com(?:\\/.*|)\\/d\\/([0-9a-zA-Z\\-_]+)(?:\\/.*|)"
+          },
+          "sheetName": {
+            "__rl": true,
+            "value": "https://docs.google.com/spreadsheets/d/1LbjE6NzELt5e_bi02DgLeOojJh_v2WIyuvaGu3fm3hU/edit?gid=969974582#gid=969974582",
+            "mode": "url"
+          },
+          "options": {}
+        },
+        "typeVersion": 4,
+        "id": "sheets",
+        "name": "Leer Google Sheets",
+        "type": "n8n-nodes-base.googleSheets",
+        "position": [
+          208,
+          0
+        ],
+        "credentials": {
+          "googleApi": {
+            "id": "j7hN33tnv2xadMZJ",
+            "name": "Google Sheets account 4"
+          }
+        }
+      },
+      {
+        "parameters": {
+          "jsCode": "const triggerData = $('Execute Workflow Trigger').item.json || {};\nconst rawQuery = (triggerData.query || '').trim();\nconst returnAllExplicit = triggerData.return_all === true || triggerData.ver_todo === true || rawQuery.toLowerCase() === '__todo__';\n\n// Helper para quitar tildes y normalizar\nconst normalizeStr = (str) => {\n  return str.normalize(\"NFD\").replace(/[\\u0300-\\u036f]/g, \"\").toLowerCase();\n};\n\nfunction levenshtein(a, b) {\n  if (a.length === 0) return b.length;\n  if (b.length === 0) return a.length;\n  const matrix = [];\n  for (let i = 0; i <= b.length; i++) { matrix[i] = [i]; }\n  for (let j = 0; j <= a.length; j++) { matrix[0][j] = j; }\n  for (let i = 1; i <= b.length; i++) {\n    for (let j = 1; j <= a.length; j++) {\n      if (b.charAt(i-1) === a.charAt(j-1)) {\n        matrix[i][j] = matrix[i-1][j-1];\n      } else {\n        matrix[i][j] = Math.min(matrix[i-1][j-1] + 1, Math.min(matrix[i][j-1] + 1, matrix[i-1][j] + 1));\n      }\n    }\n  }\n  return matrix[b.length][a.length];\n}\n\nfunction similarity(s1, s2) {\n  let longer = s1;\n  let shorter = s2;\n  if (s1.length < s2.length) { longer = s2; shorter = s1; }\n  let longerLength = longer.length;\n  if (longerLength === 0) return 1.0;\n  return (longerLength - levenshtein(longer, shorter)) / parseFloat(longerLength);\n}\n\nconst queryNormalized = normalizeStr(rawQuery);\nconst queryWords = queryNormalized.split(/\\s+/).filter(w => w.length > 0);\n\n// REGLA ESTRICTA: Si la consulta está vacía y NO se solicitó explícitamente ver todo el inventario, NO devolver nada.\nif (queryWords.length === 0 && !returnAllExplicit) {\n  return [{\n    json: {\n      result: \"Debes especificar un término de búsqueda válido para consultar el inventario (ejemplo: 'pulóver', 'pantalón'). Si requieres volcar el inventario completo, envía explícitamente el parámetro return_all: true.\"\n    }\n  }];\n}\n\nlet result = returnAllExplicit \n  ? 'Inventario completo cargado:\\n' \n  : `Resultados de la búsqueda para \"${rawQuery}\" (coincidencias >70% de similitud):\\n`;\n\nlet found = 0;\n\nfor (const item of $input.all()) {\n  const nombre = item.json.PRODUCTO || item.json.NOMBRE || item.json.Nombre || 'Desconocido';\n  if (nombre === 'Desconocido') continue;\n\n  let isMatch = returnAllExplicit;\n\n  if (!isMatch && queryWords.length > 0) {\n    const nombreNormalized = normalizeStr(nombre);\n    const nombreWords = nombreNormalized.split(/\\s+/).filter(w => w.length > 0);\n    \n    isMatch = true;\n    for (const qWord of queryWords) {\n      let bestSim = 0;\n      for (const nWord of nombreWords) {\n         const sim = nWord.includes(qWord) ? 1.0 : similarity(qWord, nWord);\n         if (sim > bestSim) bestSim = sim;\n      }\n      if (bestSim < 0.70) {\n        isMatch = false;\n        break;\n      }\n    }\n  }\n\n  if (isMatch) {\n    const precioCUP = item.json['ACTUAL CUP'] || item.json['PRECIO CUP'] || item.json.Precio || 'No disponible';\n    let stock = 0;\n    if (item.json.STOCK !== undefined) stock = item.json.STOCK;\n    else if (item.json.ESTADO !== undefined) stock = item.json.ESTADO;\n\n    let tallasStr = item.json.TALLAS || item.json.Tallas || '';\n    if (!tallasStr) {\n      let tallasList = [];\n      for (let i = 1; i <= 9; i++) {\n        if (item.json[`T${i}`]) tallasList.push(item.json[`T${i}`]);\n      }\n      tallasStr = tallasList.join(', ') || 'N/A';\n    }\n\n    result += `- ${nombre} (Tallas: ${tallasStr}) | Precio: ${precioCUP} CUP | Stock/Estado: ${stock}\\n`;\n    found++;\n  }\n}\n\nif (found === 0) {\n  result = 'No se encontraron productos en el inventario que coincidan con la búsqueda: ' + rawQuery;\n}\n\nreturn [{ json: { result: result, total_encontrados: found } }];\n"
+        },
+        "id": "code",
+        "typeVersion": 2,
+        "name": "Filtrar y Estructurar",
+        "type": "n8n-nodes-base.code",
+        "position": [
+          400,
+          0
+        ]
+      }
+    ],
+    "connections": {
+      "Execute Workflow Trigger": {
+        "main": [
+          [
+            {
+              "index": 0,
+              "node": "Leer Google Sheets",
+              "type": "main"
+            }
+          ]
+        ]
+      },
+      "Leer Google Sheets": {
+        "main": [
+          [
+            {
+              "node": "Filtrar y Estructurar",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "authors": "alvaro ruiz",
+    "name": null,
+    "description": null,
+    "autosaved": false,
+    "workflowPublishHistory": [
+      {
+        "createdAt": "2026-11-10T19:13:31.397Z",
+        "id": 1299,
+        "workflowId": "IC4wXZ3a5FqkrBAh",
+        "versionId": "c1aa059d-296f-4b6e-a535-27b8098b1198",
+        "event": "deactivated",
+        "userId": "51ee2f38-a3fc-4b00-b883-60cca3d92c58"
+      },
+      {
+        "createdAt": "2026-11-10T19:13:31.423Z",
+        "id": 1300,
+        "workflowId": "IC4wXZ3a5FqkrBAh",
+        "versionId": "c1aa059d-296f-4b6e-a535-27b8098b1198",
+        "event": "activated",
+        "userId": "51ee2f38-a3fc-4b00-b883-60cca3d92c58"
+      }
+    ]
+  }
+}

@@ -9,7 +9,11 @@ node_modules/
 !.env.example
 *.pem
 *.key
-your_auth_session/
+REDACTED_AUTH_SESSION/
 
 # Agentes locales
 .agents/
+
+# Trazas de ejecuciones y dumps locales
+exec*.json
+workflows_raw.json

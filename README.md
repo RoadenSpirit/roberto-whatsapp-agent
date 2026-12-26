@@ -53,7 +53,7 @@ flowchart TD
 
 - `workflow_Q5iI4KQ5PzWL3Bax_roberto_whatsapp.json`: Flujo de producción para la interacción bidireccional por WhatsApp.
 - `workflow_ypgDcdzMJNfiF92L_roberto.json`: Flujo alternativo para bot de Telegram con filtrado Zero-Trust.
-- `workflow_Da1VzjJddyBGAcWr_asistente_yourbrand_-_telegram_bot_sheets_lineal.json`: Integración con Google Sheets para consulta de stock y facturación.
+- `workflow_Da1VzjJddyBGAcWr_asistente_carmay_-_telegram_bot_sheets_lineal.json`: Integración con Google Sheets para consulta de stock y facturación.
 - `docker-compose.yml`: Plantilla de despliegue portable para levantar una instancia de n8n con los flujos.
 - `.env.example`: Variables de entorno y configuración necesarias para el entorno.
 - `requisitos.md`: Documento de requisitos formales (PRD) y reglas de negocio.
@@ -66,7 +66,7 @@ flowchart TD
 | Variable | Propósito | Ejemplo / Default |
 | :--- | :--- | :--- |
 | `PORT_N8N` | Puerto expuesto para la interfaz web de n8n | `5678` |
-| `N8N_ENCRYPTION_KEY` | Clave secreta para cifrar credenciales en base de datos | `yourbrand_encryption_key_v1!` |
+| `N8N_ENCRYPTION_KEY` | Clave secreta para cifrar credenciales en base de datos | `carmay_encryption_key_v1!` |
 | `BAILEYS_API_KEY` | Clave de autenticación para la API REST de WhatsApp (`x-api-key`) | Clave privada generada |
 | `TELEGRAM_BOT_TOKEN` | Token del bot de Telegram (en caso de usar canal Telegram) | Token de BotFather |
 | `POSTGRES_USER` | Usuario de base de datos para PostgreSQL de n8n | `n8n_user` |

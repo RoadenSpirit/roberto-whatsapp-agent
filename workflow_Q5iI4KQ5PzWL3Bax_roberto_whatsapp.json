@@ -38,11 +38,11 @@
                 "operation": "equals",
                 "type": "string"
               },
-              "rightValue": "YOUR_WHATSAPP_API_KEY",
+              "rightValue": "REDACTED_BAILEYS_API_KEY",
               "id": "condition-1783101712611-6lqlhyfqu"
             },
             {
-              "leftValue": "={{ ['YOUR_WHATSAPP_JID_1', 'YOUR_JID_1', 'YOUR_JID_2', 'YOUR_PHONE_2@s.whatsapp.net'].includes($json.body.chatId) || $json.body.chatId.startsWith('YOUR_PHONE_1') || $json.body.chatId.startsWith('YOUR_PHONE_2') }}",
+              "leftValue": "={{ ['REDACTED_WHATSAPP_JID_1', '206583816560671@lid', '69411167805463@lid', '5355589662@s.whatsapp.net'].includes($json.body.chatId) || $json.body.chatId.startsWith('REDACTED_PHONE_1') || $json.body.chatId.startsWith('5355589662') }}",
               "operator": {
                 "operation": "equals",
                 "type": "boolean"
@@ -71,12 +71,12 @@
       ],
       "parameters": {
         "authentication": "privateKey",
-        "command": "=N8N_WORKFLOW_ID='{{ $workflow.id }}' N8N_WORKFLOW_NAME='{{ $workflow.name }}' python3 /home/your-vps-user/whatsapp_bot_handler.py '{{ $('Webhook').item.json.body.chatId }}' '{{ $('Webhook').item.json.body.message.replace(/'/g, \"\\'\\\\\\'\\'\") }}' '{{ $('Webhook').item.json.body.imagePath || \"\" }}'"
+        "command": "=N8N_WORKFLOW_ID='{{ $workflow.id }}' N8N_WORKFLOW_NAME='{{ $workflow.name }}' python3 /home/carmay-dev/whatsapp_bot_handler.py '{{ $('Webhook').item.json.body.chatId }}' '{{ $('Webhook').item.json.body.message.replace(/'/g, \"\\'\\\\\\'\\'\") }}' '{{ $('Webhook').item.json.body.imagePath || \"\" }}'"
       },
       "credentials": {
         "sshPrivateKey": {
-          "id": "YOUR_SSH_CREDENTIAL_ID",
-          "name": "YOUR_SSH_CONNECTION"
+          "id": "KqZLSTdoXZtDobOP",
+          "name": "VPS SSH Connection - VPS_IA_BOT"
         }
       }
     },
@@ -108,12 +108,12 @@
         "sendBody": true,
         "sendHeaders": true,
         "specifyBody": "json",
-        "url": "http://YOUR_WHATSAPP_HOST/send",
+        "url": "http://REDACTED_INTERNAL_IP_3000/send",
         "headerParameters": {
           "parameters": [
             {
               "name": "x-api-key",
-              "value": "YOUR_WHATSAPP_API_KEY"
+              "value": "REDACTED_BAILEYS_API_KEY"
             }
           ]
         },

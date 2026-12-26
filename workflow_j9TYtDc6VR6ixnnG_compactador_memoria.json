@@ -1,0 +1,293 @@
+{
+  "id": "j9TYtDc6VR6ixnnG",
+  "name": "Subflujo: Compactador de Memoria de Sesion",
+  "active": true,
+  "isArchived": false,
+  "tags": [],
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "lSGGahgwCN6ttEj4"
+  },
+  "createdAt": "2026-11-11T18:56:54.648Z",
+  "updatedAt": "2026-12-03T19:23:16.918Z",
+  "activeVersionId": "1b1cf900-b68c-4467-86c2-b6341277fca6",
+  "versionCreatedAt": "2026-12-03T19:23:16.984Z",
+  "versionName": null,
+  "nodes": [
+    {
+      "id": "trigger",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "postgres_query_history",
+      "name": "Consultar Historial Sesion",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        240,
+        300
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, session_id, message, length(message::text) as chars_len FROM historial_chat_bot WHERE session_id = $1 ORDER BY id ASC;",
+        "options": {
+          "queryReplacement": "={{ $json.sessionId }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "qq6LeroBSIWTFfx2",
+          "name": "postgres_carmay"
+        }
+      }
+    },
+    {
+      "id": "code_eval_threshold",
+      "name": "Evaluar Umbral de Memoria",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const items = $input.all();\nif (items.length <= 6) {\n  // Muy pocos turnos, no requiere compactación\n  return [{\n    json: {\n      requiresCompaction: false,\n      totalChars: items.reduce((acc, it) => acc + (parseInt(it.json.chars_len) || 0), 0),\n      totalMessages: items.length\n    }\n  }];\n}\n\nconst totalChars = items.reduce((acc, it) => acc + (parseInt(it.json.chars_len) || 0), 0);\nconst triggerData = $('Execute Workflow Trigger').item.json || {};\n// Umbral de tokens: 200k tokens aprox 800k chars. Permitimos configurar parámetro maxChars\nconst thresholdChars = triggerData.maxChars || 800000;\n\n// O si la sesión tiene más de 30 mensajes acumulados\nconst requiresCompaction = totalChars > thresholdChars || items.length > 30 || triggerData.forceCompact === true;\n\nif (!requiresCompaction) {\n  return [{\n    json: {\n      requiresCompaction: false,\n      totalChars,\n      totalMessages: items.length\n    }\n  }];\n}\n\n// Reservar los últimos 6 turnos intactos (para que la charla reciente no pierda fluidez)\nconst keepRecentCount = 6;\nconst toCompact = items.slice(0, items.length - keepRecentCount);\nconst toKeep = items.slice(items.length - keepRecentCount);\n\n// Formatear texto a resumir\nlet transcriptToSummarize = \"\";\nfor (const it of toCompact) {\n  const m = it.json.message;\n  const role = m.type === 'human' ? 'Usuario' : 'Roberto (Asistente)';\n  const content = m.content || '';\n  transcriptToSummarize += `${role}: ${content}\\n\\n`;\n}\n\nconst idsToDelete = toCompact.map(it => it.json.id);\nconst sessionId = items[0].json.session_id;\n\nreturn [{\n  json: {\n    requiresCompaction: true,\n    sessionId,\n    idsToDelete,\n    totalChars,\n    transcriptToSummarize\n  }\n}];"
+      }
+    },
+    {
+      "id": "if_compact",
+      "name": "Requiere Compactar?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.requiresCompaction }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              },
+              "rightValue": true
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "http_summarize_llm",
+      "name": "FreeLLM Compactar Memoria",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        200
+      ],
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "jsonBody": "={{ JSON.stringify({ model: \"auto\", temperature: 0.2, messages: [ { role: \"system\", content: \"Eres el motor de memoria y compresión de contexto de ROBERTO 2.0 (asistente de operaciones de Carmay Outfit).\\\\nTu función es condensar el historial de chat anterior en un resumen conciso y estructurado que preserve la memoria de trabajo a largo plazo.\\\\nREGLAS:\\\\n1. Preserva nombres, preferencias del usuario, tareas registradas, acuerdos, acuerdos de ventas y consultas importantes.\\\\n2. Elimina saludos, cortesías redundantes y rodeos.\\\\n3. Tu salida debe ser un resumen ejecutivo claro encabezado por: '[MEMORIA RESUMIDA DE CONVERSACIONES ANTERIORES]'.\" }, { role: \"user\", content: \"Por favor compacta el siguiente historial:\\\\n\\\\n\" + $json.transcriptToSummarize } ] }) }}",
+        "method": "POST",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "sendHeaders": false,
+        "specifyBody": "json",
+        "url": "http://172.16.1.1:3006/v1/chat/completions"
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "PinvgLcB0x4Slx4o",
+          "name": "FreeLLM ROBERTO (reserva)"
+        }
+      }
+    },
+    {
+      "id": "postgres_update_history",
+      "name": "Guardar Resumen y Purgar",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1200,
+        200
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "={{ `\nINSERT INTO historial_chat_bot (session_id, message) \nVALUES ('${ $('Evaluar Umbral de Memoria').item.json.sessionId }', jsonb_build_object('type', 'ai', 'content', '${ $json.choices[0].message.content.replace(/'/g, \"''\") }'));\n\nDELETE FROM historial_chat_bot \nWHERE id IN (${ $('Evaluar Umbral de Memoria').item.json.idsToDelete.join(',') });\n` }}"
+      },
+      "credentials": {
+        "postgres": {
+          "id": "qq6LeroBSIWTFfx2",
+          "name": "postgres_carmay"
+        }
+      }
+    },
+    {
+      "id": "compact_result",
+      "name": "Resultado Compactacion",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const val = $('Validar Sesión').item.json;\nif (!val.validSession) {\n  return [{\n    json: {\n      status: 'skipped',\n      compacted: false,\n      reason: 'missing_sessionId',\n      timestamp: new Date().toISOString()\n    }\n  }];\n}\nconst evalData = $('Evaluar Umbral de Memoria').item.json;\nif (!evalData.requiresCompaction) {\n  return [{\n    json: {\n      status: 'ok',\n      compacted: false,\n      sessionId: val.sessionId,\n      totalMessages: evalData.totalMessages,\n      totalChars: evalData.totalChars,\n      timestamp: new Date().toISOString()\n    }\n  }];\n}\nreturn [{\n  json: {\n    status: 'success',\n    compacted: true,\n    sessionId: val.sessionId,\n    timestamp: new Date().toISOString()\n  }\n}];"
+      }
+    },
+    {
+      "id": "code_validate_session",
+      "name": "Validar Sesión",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        80,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const input = $input.item.json || {};\nconst sessionId = (input.sessionId || input.userChatId || '').toString().trim();\nreturn [{\n  json: {\n    ...input,\n    sessionId,\n    validSession: Boolean(sessionId)\n  }\n}];"
+      }
+    },
+    {
+      "id": "if_valid_session",
+      "name": "¿Sesión Válida?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        160,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "id": "c_valid_session",
+              "leftValue": "={{ $json.validSession }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              },
+              "rightValue": true
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Validar Sesión",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consultar Historial Sesion": {
+      "main": [
+        [
+          {
+            "node": "Evaluar Umbral de Memoria",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluar Umbral de Memoria": {
+      "main": [
+        [
+          {
+            "node": "Requiere Compactar?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Requiere Compactar?": {
+      "main": [
+        [
+          {
+            "node": "FreeLLM Compactar Memoria",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Resultado Compactacion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FreeLLM Compactar Memoria": {
+      "main": [
+        [
+          {
+            "node": "Guardar Resumen y Purgar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardar Resumen y Purgar": {
+      "main": [
+        [
+          {
+            "node": "Resultado Compactacion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar Sesión": {
+      "main": [
+        [
+          {
+            "node": "¿Sesión Válida?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Sesión Válida?": {
+      "main": [
+        [
+          {
+            "node": "Consultar Historial Sesion",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Resultado Compactacion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

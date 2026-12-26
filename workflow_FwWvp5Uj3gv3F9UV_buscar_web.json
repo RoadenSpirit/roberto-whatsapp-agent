@@ -1,0 +1,101 @@
+{
+  "id": "FwWvp5Uj3gv3F9UV",
+  "name": "Herramienta: Buscar en la Web",
+  "active": true,
+  "nodes": [
+    {
+      "id": "trigger_web_search",
+      "name": "Execute Workflow Trigger",
+      "parameters": {},
+      "position": [0, 300],
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1
+    },
+    {
+      "id": "code_prepare_web_search",
+      "name": "Preparar Búsqueda Tavily",
+      "parameters": {
+        "jsCode": "let input = $input.item.json || {};\nlet queryText = '';\n\nif (typeof input.query === 'string') {\n  let q = input.query.trim();\n  if ((q.startsWith(\"'\") && q.endsWith(\"'\")) || (q.startsWith('\"') && q.endsWith('\"'))) {\n    q = q.slice(1, -1).trim();\n  }\n  try {\n    const parsed = JSON.parse(q);\n    if (typeof parsed === 'object' && parsed !== null) {\n      input = { ...input, ...parsed };\n      queryText = (input.query || input.q || input.tema || '').toString().trim();\n    } else {\n      queryText = q;\n    }\n  } catch (e) {\n    queryText = q;\n  }\n} else {\n  queryText = (input.query || input.q || input.tema || '').toString().trim();\n}\n\nconst searchDepth = input.search_depth === 'advanced' ? 'advanced' : 'basic';\nconst topic = input.topic === 'news' ? 'news' : 'general';\nconst maxResults = Math.min(Math.max(parseInt(input.max_results || '5', 10) || 5, 1), 10);\n\nreturn [{\n  json: {\n    hasQuery: Boolean(queryText),\n    body: {\n      query: queryText,\n      topic,\n      search_depth: searchDepth,\n      max_results: maxResults,\n      include_answer: true\n    }\n  }\n}];"
+      },
+      "position": [240, 300],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "biWhDPmMLo9U8g2n",
+          "name": "Tavily Search API Key"
+        }
+      },
+      "id": "http_tavily_search",
+      "name": "Consultar Tavily API",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "method": "POST",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "https://api.tavily.com/search"
+      },
+      "position": [480, 300],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2
+    },
+    {
+      "id": "code_format_web_search",
+      "name": "Formatear Resultados Web",
+      "parameters": {
+        "jsCode": "const prep = $('Preparar Búsqueda Tavily').item.json;\nif (!prep.hasQuery) {\n  return [{\n    json: {\n      resultado: 'Error: Debes especificar una consulta de búsqueda en query.',\n      fuentes: []\n    }\n  }];\n}\n\nconst data = $input.item.json || {};\nif (data.error) {\n  return [{\n    json: {\n      resultado: `Error al consultar Tavily: ${data.error.message || JSON.stringify(data.error)}`,\n      fuentes: []\n    }\n  }];\n}\n\nconst answer = (data.answer || '').trim();\nconst results = Array.isArray(data.results) ? data.results : [];\n\nconst lines = [];\nif (answer) {\n  lines.push(`Resumen directo: ${answer}`);\n}\nif (results.length > 0) {\n  lines.push('Resultados relevantes:');\n  results.forEach((r, idx) => {\n    const snippet = (r.content || '').replace(/\\s+/g, ' ').trim().slice(0, 500);\n    lines.push(`${idx + 1}. ${r.title || 'Sin título'}\\n   ${snippet}\\n   Fuente: ${r.url || ''}`);\n  });\n} else if (!answer) {\n  lines.push('No se encontraron resultados relevantes para esa búsqueda.');\n}\n\nreturn [{\n  json: {\n    resultado: lines.join('\\n\\n'),\n    respuesta_directa: answer,\n    fuentes: results.map(r => ({ title: r.title, url: r.url }))\n  }\n}];"
+      },
+      "position": [720, 300],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    }
+  ],
+  "connections": {
+    "Consultar Tavily API": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Formatear Resultados Web",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Preparar Búsqueda Tavily",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Preparar Búsqueda Tavily": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Consultar Tavily API",
+            "type": "main"
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "lSGGahgwCN6ttEj4",
+    "availableInMCP": true
+  }
+}

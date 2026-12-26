@@ -3,7 +3,7 @@
 > Estado: BORRADOR para aprobación. Solo alcance WhatsApp (Telegram queda fuera).
 
 ## 1. Objetivo de negocio
-Rescatar el asistente interno "ROBERTO" para que empleados de Your Brand consulten
+Rescatar el asistente interno "ROBERTO" para que empleados de Carmay Outfit consulten
 por WhatsApp inventario, precios/stock, ventas diarias y conocimiento general,
 con respuestas rápidas, con memoria de conversación y sin exponer el servidor.
 

@@ -17,7 +17,7 @@ When configuring an AI Agent in n8n:
 ### A. The AI Agent Node
 *   **Type:** Tool Agent (allows the agent to reason and call tools iteratively).
 *   **System Message:** Keep it concise but strict. It must specify:
-    *   **Role:** internal assistant for Your Brand employees.
+    *   **Role:** internal assistant for Carmay Outfit employees.
     *   **Tone:** professional, direct, corporate (not salesy).
     *   **Rules:** Must use connected tools (do not invent data).
     *   **Boundaries:** No server access. Only inventory, sales, and general knowledge.
@@ -28,7 +28,7 @@ When configuring an AI Agent in n8n:
 *   **API Key:** Fictional key (e.g. `sk-dummy`).
 
 ### C. Chat Memory Node (Postgres Chat Memory)
-*   **Connection:** Use the established PostgreSQL credentials (`YOUR_POSTGRES_CREDENTIAL`).
+*   **Connection:** Use the established PostgreSQL credentials (`postgres_carmay`).
 *   **Table Name:** `historial_chat_bot` (schema must have `session_id`, `message`, etc.).
 *   **Session Key:** Must be dynamic and set to `={{ $json.body.chatId }}` (where `$json.body.chatId` corresponds to the unique WhatsApp number). This ensures strict conversation isolation.
 

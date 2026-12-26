@@ -6,8 +6,8 @@
     {
       "credentials": {
         "telegramApi": {
-          "id": "YOUR_TELEGRAM_CREDENTIAL_ID_2",
-          "name": "YOUR_TELEGRAM_BOT_API_2"
+          "id": "kwp1X0Ej9icKzTqZ",
+          "name": "Telegram Bot API - VPS_IA_BOT"
         }
       },
       "id": "telegram-trigger-node",
@@ -61,15 +61,15 @@
     {
       "credentials": {
         "sshPrivateKey": {
-          "id": "YOUR_SSH_CREDENTIAL_ID",
-          "name": "YOUR_SSH_CONNECTION"
+          "id": "KqZLSTdoXZtDobOP",
+          "name": "VPS SSH Connection - VPS_IA_BOT"
         }
       },
       "id": "execute-command-node",
       "name": "Ejecutar Antigravity CLI",
       "parameters": {
         "authentication": "privateKey",
-        "command": "=N8N_WORKFLOW_ID='{{ $workflow.id }}' N8N_WORKFLOW_NAME='{{ $workflow.name }}' python3 /home/your-vps-user/telegram_bot_handler.py '{{ $json.message.from.id }}' '{{ $json.message.text.replace(/'/g, \"'\\\\''\") }}'"
+        "command": "=N8N_WORKFLOW_ID='{{ $workflow.id }}' N8N_WORKFLOW_NAME='{{ $workflow.name }}' python3 /home/carmay-dev/telegram_bot_handler.py '{{ $json.message.from.id }}' '{{ $json.message.text.replace(/'/g, \"'\\\\''\") }}'"
       },
       "position": [
         400,
@@ -81,8 +81,8 @@
     {
       "credentials": {
         "telegramApi": {
-          "id": "YOUR_TELEGRAM_CREDENTIAL_ID_2",
-          "name": "YOUR_TELEGRAM_BOT_API_2"
+          "id": "kwp1X0Ej9icKzTqZ",
+          "name": "Telegram Bot API - VPS_IA_BOT"
         }
       },
       "id": "telegram-output-node",

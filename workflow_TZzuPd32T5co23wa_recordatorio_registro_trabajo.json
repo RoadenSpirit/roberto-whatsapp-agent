@@ -1,0 +1,70 @@
+{
+  "id": "TZzuPd32T5co23wa",
+  "name": "Roberto: Recordatorio Registro de Trabajo 6 PM",
+  "active": true,
+  "nodes": [
+    {
+      "id": "schedule_6pm_worklog",
+      "name": "Recordatorio Diario 6 PM",
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "daysInterval": 1,
+              "field": "days",
+              "triggerAtHour": 18,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "position": [0, 300],
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1
+    },
+    {
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Qs7103K5L6hPyIFb",
+          "name": "Baileys WhatsApp API Key"
+        }
+      },
+      "id": "http_send_worklog_reminder",
+      "name": "Enviar Recordatorio WhatsApp",
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "jsonBody": "={{ JSON.stringify({ chatId: \"5359253999@s.whatsapp.net\", message: \"👋 ¡Buenas tardes, Álvaro! Son las 6:00 PM. ¿En qué estuviste trabajando hoy? Cuéntame y lo anoto en tu registro diario.\" }) }}",
+        "method": "POST",
+        "options": {
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "http://baileys-sales-api:3000/send"
+      },
+      "position": [260, 300],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2
+    }
+  ],
+  "connections": {
+    "Recordatorio Diario 6 PM": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Enviar Recordatorio WhatsApp",
+            "type": "main"
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Havana",
+    "errorWorkflow": "lSGGahgwCN6ttEj4",
+    "availableInMCP": true
+  }
+}

@@ -1,0 +1,506 @@
+{
+  "updatedAt": "2026-12-05T14:55:03.194Z",
+  "createdAt": "2026-11-11T18:28:42.951Z",
+  "id": "SbFjIZ4AVJ3xqMCa",
+  "name": "Herramienta: Gestionar Tareas de Usuario",
+  "description": "Gestiona tareas personales por usuario con lista blanca de 8 usuarios (incluyendo Carlos) y soporte para JSON entre comillas simples.",
+  "active": true,
+  "isArchived": false,
+  "nodes": [
+    {
+      "id": "7e7315a3-cc34-4dbc-be9d-9f6e76b50e00",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        144
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "e7571baf-cb23-471d-81e3-e75ed7361061",
+      "name": "Gestionar Tareas Logic",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        144
+      ],
+      "parameters": {
+        "jsCode": "let input = $input.item.json;\n\nif (input.query && typeof input.query === 'string') {\n  let q = input.query.trim();\n  if ((q.startsWith(\"'\") && q.endsWith(\"'\")) || (q.startsWith('\"') && q.endsWith('\"'))) {\n    q = q.slice(1, -1).trim();\n  }\n  try {\n    const parsed = JSON.parse(q);\n    if (typeof parsed === 'object' && parsed !== null) {\n      input = { ...input, ...parsed };\n    }\n  } catch(e) {}\n}\n\nconst rawAction = (input.action || '').toLowerCase().trim();\nconst rawUser = (input.usuario || input.user || input.target || '').toLowerCase().trim();\nconst rawRequester = (input.requesterSlug || input.asignado_por || input.assigned_by || '').toLowerCase().trim();\nconst requesterRole = (input.requesterRole || '').toLowerCase().trim();\nconst tarea = (input.tarea || input.task || '').trim();\n\nconst USER_DIRECTORY = {\n  alvaro: { file: 'alvaro_tareas.md', name: 'Álvaro', chatId: '5359253999@s.whatsapp.net' },\n  betty: { file: 'betty_tareas.md', name: 'Betty', chatId: '5352889482@s.whatsapp.net' },\n  alejandro: { file: 'alejandro_tareas.md', name: 'Alejandro', chatId: '5355589662@s.whatsapp.net' },\n  ilianis: { file: 'ilianis_tareas.md', name: 'Ilianis', chatId: '5363791924@s.whatsapp.net' },\n  danay: { file: 'danay_tareas.md', name: 'Danay', chatId: '5353386790@s.whatsapp.net' },\n  daniela: { file: 'daniela_tareas.md', name: 'Daniela', chatId: '5358361408@s.whatsapp.net' },\n  meyvis: { file: 'meyvis_tareas.md', name: 'Meyvis', chatId: '5359069266@s.whatsapp.net' },\n  carlos: { file: 'carlos_tareas.md', name: 'Carlos', chatId: '17866307442@s.whatsapp.net' },\n  rioger: { file: 'rioger_tareas.md', name: 'Rioger', chatId: '5356644677@s.whatsapp.net' },\n};\n\nconst normalizeText = s => s.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().trim();\nconst normTarget = normalizeText(rawUser);\nconst normRequester = normalizeText(rawRequester);\n\nconst matchedSlug = Object.keys(USER_DIRECTORY).find(\n  slug => normTarget === slug || normTarget.includes(slug)\n);\n\nconst requesterSlug = Object.keys(USER_DIRECTORY).find(\n  slug => normRequester === slug || normRequester.includes(slug)\n) || '';\n\nif (!matchedSlug) {\n  return [{\n    json: {\n      userValid: false,\n      actionType: 'error',\n      userFile: null,\n      filePath: null,\n      completedFilePath: null,\n      tarea,\n      rawUser,\n      errorMsg: `Usuario no válido o no especificado para gestionar tareas (\"${rawUser}\").`\n    }\n  }];\n}\n\nlet actionType = 'listar';\nif (rawAction.includes('agregar') || rawAction.includes('crear') || rawAction.includes('anotar') || rawAction.includes('asignar') || rawAction.includes('add')) {\n  actionType = 'agregar';\n} else if (rawAction.includes('completar') || rawAction.includes('marcar') || rawAction.includes('hecho') || rawAction.includes('done')) {\n  actionType = 'completar';\n} else if (rawAction.includes('eliminar') || rawAction.includes('borrar') || rawAction.includes('remove') || rawAction.includes('delete')) {\n  actionType = 'eliminar';\n}\n\n// Solo el dueño o admin puede listar/completar/eliminar tareas ajenas; cualquiera puede asignar (agregar) tareas a otro usuario\nif (requesterSlug && requesterSlug !== matchedSlug && actionType !== 'agregar' && requesterRole !== 'admin') {\n  return [{\n    json: {\n      userValid: false,\n      actionType: 'error',\n      userFile: null,\n      filePath: null,\n      completedFilePath: null,\n      tarea,\n      rawUser,\n      errorMsg: 'Solo puedes listar, completar o eliminar tus propias tareas. Para otros compañeros únicamente puedes asignar (agregar) nuevas tareas.'\n    }\n  }];\n}\n\nconst targetInfo = USER_DIRECTORY[matchedSlug];\nconst requesterName = (input.requesterName || '').trim() || (requesterSlug ? USER_DIRECTORY[requesterSlug].name : '');\nconst isCrossUser = Boolean(requesterSlug && requesterSlug !== matchedSlug && actionType === 'agregar');\n\nreturn [{\n  json: {\n    userValid: true,\n    userSlug: matchedSlug,\n    targetName: targetInfo.name,\n    targetChatId: targetInfo.chatId,\n    requesterSlug,\n    requesterName,\n    isCrossUser,\n    actionType,\n    userFile: targetInfo.file,\n    filePath: `/home/carmay-dev/usuarios/${targetInfo.file}`,\n    completedFilePath: `/home/carmay-dev/usuarios/${matchedSlug}_tareas_completadas.md`,\n    tarea,\n    rawUser\n  }\n}];"
+      }
+    },
+    {
+      "id": "2bfb0688-a91f-4f6f-a198-23f92f82eaf5",
+      "name": "¿Usuario Válido?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        144
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c_user_valid",
+              "leftValue": "={{ $json.userValid }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              },
+              "rightValue": true
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "f2c0293a-629c-4210-a686-946349b4a0ce",
+      "name": "Leer Archivo Tareas",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        672,
+        80
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://172.16.1.1:3008/read_file",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ path: $json.filePath }) }}"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "5542a49d-e621-41a5-b015-06b46740c714",
+      "name": "Aplicar Cambio en Tareas",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        80
+      ],
+      "parameters": {
+        "jsCode": "const prev = $('Gestionar Tareas Logic').item.json;\nconst readRes = $input.item.json;\nconst fileMissing = Boolean(readRes.error);\nlet content = fileMissing ? '' : (readRes.content || '');\nconst action = prev.actionType;\nconst tarea = prev.tarea;\n\nlet statusMsg = '';\nlet requiresWrite = false;\nlet requiresArchiveWrite = false;\nlet completedLine = '';\n\nif (action === 'listar') {\n  statusMsg = content || 'No hay tareas registradas todavía.';\n} else if (action === 'agregar') {\n  if (!tarea) {\n    statusMsg = 'Error: No se especificó la tarea a agregar.';\n  } else {\n    const today = new Date().toISOString().split('T')[0];\n    if (!content.trim()) {\n      content = `# Tareas de ${prev.targetName}`;\n    }\n    const prefijoAsignador = prev.isCrossUser && prev.requesterName\n      ? `(${prev.requesterName}) `\n      : '';\n    content += `\\n- [ ] ${prefijoAsignador}${tarea} *(Agregado: ${today})*`;\n    requiresWrite = true;\n    statusMsg = prev.isCrossUser && prev.requesterName\n      ? `Tarea asignada a ${prev.targetName} (por ${prev.requesterName}): \"${tarea}\"`\n      : `Tarea agregada exitosamente: \"${tarea}\"`;\n  }\n} else if (action === 'completar') {\n  if (!tarea) {\n    statusMsg = 'Error: No se especificó qué tarea completar.';\n  } else if (fileMissing || !content.trim()) {\n    statusMsg = 'No hay tareas registradas todavía.';\n  } else {\n    const lines = content.split('\\n');\n    const lowerTarea = tarea.toLowerCase();\n    const today = new Date().toISOString().split('T')[0];\n    let matchedLine = null;\n    const remainingLines = [];\n\n    for (const line of lines) {\n      if (!matchedLine && line.toLowerCase().includes(lowerTarea) && line.includes('- [ ]')) {\n        matchedLine = line;\n      } else {\n        remainingLines.push(line);\n      }\n    }\n\n    if (matchedLine) {\n      content = remainingLines.join('\\n').trimEnd();\n      let archived = matchedLine.replace('- [ ]', '- [x]').trim();\n      if (archived.endsWith(')*')) {\n        archived = archived.slice(0, -2) + ` | Completado: ${today})*`;\n      } else {\n        archived += ` *(Completado: ${today})*`;\n      }\n      completedLine = archived;\n      requiresWrite = true;\n      requiresArchiveWrite = true;\n      statusMsg = `Tarea completada y archivada en historial: \"${tarea}\"`;\n    } else {\n      statusMsg = `No se encontró una tarea pendiente que coincida con: \"${tarea}\"`;\n    }\n  }\n} else if (action === 'eliminar') {\n  if (!tarea) {\n    statusMsg = 'Error: No se especificó qué tarea eliminar.';\n  } else if (fileMissing || !content.trim()) {\n    statusMsg = 'No hay tareas registradas todavía.';\n  } else {\n    const lines = content.split('\\n');\n    const lowerTarea = tarea.toLowerCase();\n    const updatedLines = lines.filter(line => !line.toLowerCase().includes(lowerTarea));\n    if (updatedLines.length !== lines.length) {\n      content = updatedLines.join('\\n');\n      requiresWrite = true;\n      statusMsg = `Tarea eliminada: \"${tarea}\"`;\n    } else {\n      statusMsg = `No se encontró la tarea a eliminar: \"${tarea}\"`;\n    }\n  }\n}\n\nconst notifyTarget = Boolean(requiresWrite && prev.isCrossUser && prev.targetChatId);\n\nreturn [{\n  json: {\n    requiresWrite,\n    requiresArchiveWrite,\n    completedLine,\n    completedFilePath: prev.completedFilePath,\n    notifyTarget,\n    content,\n    filePath: prev.filePath,\n    statusMsg,\n    currentTasks: content\n  }\n}];"
+      }
+    },
+    {
+      "id": "dc8dba64-b216-4243-9d1d-e0bc46af9313",
+      "name": "Requiere Guardar?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        80
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.requiresWrite }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              },
+              "rightValue": true
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "b3faa17e-f4ef-4622-9b98-ee4e71b62543",
+      "name": "Guardar Archivo Tareas",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1344,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://172.16.1.1:3008/write_file",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ path: $json.filePath, content: $json.content }) }}"
+      }
+    },
+    {
+      "id": "43f323e6-3c9e-4563-98e0-5458988e715b",
+      "name": "Respuesta Final Tareas",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2700,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const logic = $('Gestionar Tareas Logic').item.json;\nif (!logic.userValid) {\n  return [{\n    json: {\n      resultado: logic.errorMsg,\n      notificado: false,\n      lista_actualizada: ''\n    }\n  }];\n}\nconst data = $('Aplicar Cambio en Tareas').item.json;\nlet resultado = data.statusMsg;\nif (data.notifyTarget) {\n  resultado += ` (Aviso enviado por WhatsApp a ${logic.targetName})`;\n}\nreturn [{\n  json: {\n    resultado,\n    notificado: Boolean(data.notifyTarget),\n    asignado_por: logic.requesterName || null,\n    asignado_a: logic.targetName,\n    lista_actualizada: logic.isCrossUser ? '' : data.currentTasks\n  }\n}];"
+      }
+    },
+    {
+      "id": "if_notify_task",
+      "name": "¿Notificar Asignación?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2260,
+        140
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c_notify",
+              "leftValue": "={{ $('Aplicar Cambio en Tareas').item.json.notifyTarget }}",
+              "operator": {
+                "operation": "equals",
+                "type": "boolean"
+              },
+              "rightValue": true
+            }
+          ],
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          }
+        }
+      }
+    },
+    {
+      "id": "http_notify_whatsapp",
+      "name": "Notificar Tarea por WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2480,
+        80
+      ],
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "jsonBody": "={{ JSON.stringify({\n  chatId: $('Gestionar Tareas Logic').item.json.targetChatId,\n  message: `📋 *Nueva tarea asignada*\\n👤 *Asignada por:* ${$('Gestionar Tareas Logic').item.json.requesterName}\\n📝 *Tarea:* ${$('Gestionar Tareas Logic').item.json.tarea}`\n}) }}",
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "http://baileys-sales-api:3000/send"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Qs7103K5L6hPyIFb",
+          "name": "Baileys WhatsApp API Key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "if_archive_completed",
+      "name": "¿Archivar Completada?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1380,
+        320
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c_archive",
+              "leftValue": "={{ $('Aplicar Cambio en Tareas').item.json.requiresArchiveWrite }}",
+              "operator": {
+                "operation": "equals",
+                "type": "boolean"
+              },
+              "rightValue": true
+            }
+          ],
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          }
+        }
+      }
+    },
+    {
+      "id": "http_read_completed",
+      "name": "Leer Archivo Completadas",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1600,
+        260
+      ],
+      "parameters": {
+        "jsonBody": "={{ JSON.stringify({ path: $('Aplicar Cambio en Tareas').item.json.completedFilePath }) }}",
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "http://172.16.1.1:3008/read_file"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "code_prepare_completed",
+      "name": "Preparar Archivo Completadas",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1820,
+        260
+      ],
+      "parameters": {
+        "jsCode": "const logic = $('Gestionar Tareas Logic').item.json;\nconst change = $('Aplicar Cambio en Tareas').item.json;\nconst readRes = $input.item.json;\nconst fileMissing = Boolean(readRes.error);\nlet content = fileMissing ? '' : (readRes.content || '');\n\nif (!content.trim()) {\n  content = `# Tareas Completadas de ${logic.targetName}`;\n}\ncontent = content.trimEnd() + `\\n${change.completedLine}`;\n\nreturn [{\n  json: {\n    path: change.completedFilePath,\n    content\n  }\n}];"
+      }
+    },
+    {
+      "id": "http_write_completed",
+      "name": "Guardar Archivo Completadas",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2040,
+        260
+      ],
+      "parameters": {
+        "jsonBody": "={{ JSON.stringify({ path: $json.path, content: $json.content }) }}",
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "http://172.16.1.1:3008/write_file"
+      }
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Gestionar Tareas Logic",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gestionar Tareas Logic": {
+      "main": [
+        [
+          {
+            "node": "¿Usuario Válido?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Usuario Válido?": {
+      "main": [
+        [
+          {
+            "node": "Leer Archivo Tareas",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respuesta Final Tareas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer Archivo Tareas": {
+      "main": [
+        [
+          {
+            "node": "Aplicar Cambio en Tareas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aplicar Cambio en Tareas": {
+      "main": [
+        [
+          {
+            "node": "Requiere Guardar?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Requiere Guardar?": {
+      "main": [
+        [
+          {
+            "node": "Guardar Archivo Tareas",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respuesta Final Tareas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Notificar Asignación?": {
+      "main": [
+        [
+          {
+            "node": "Notificar Tarea por WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respuesta Final Tareas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notificar Tarea por WhatsApp": {
+      "main": [
+        [
+          {
+            "node": "Respuesta Final Tareas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardar Archivo Tareas": {
+      "main": [
+        [
+          {
+            "node": "¿Archivar Completada?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Archivar Completada?": {
+      "main": [
+        [
+          {
+            "node": "Leer Archivo Completadas",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "¿Notificar Asignación?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer Archivo Completadas": {
+      "main": [
+        [
+          {
+            "node": "Preparar Archivo Completadas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar Archivo Completadas": {
+      "main": [
+        [
+          {
+            "node": "Guardar Archivo Completadas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardar Archivo Completadas": {
+      "main": [
+        [
+          {
+            "node": "¿Notificar Asignación?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "lSGGahgwCN6ttEj4",
+    "availableInMCP": true
+  },
+  "staticData": null,
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "pinData": null,
+  "versionId": "57e1509a-2a4e-4af6-9b78-62598a2f9a7d",
+  "activeVersionId": "57e1509a-2a4e-4af6-9b78-62598a2f9a7d",
+  "versionCounter": 26,
+  "triggerCount": 0,
+  "shared": [
+    {
+      "updatedAt": "2026-11-11T18:28:42.951Z",
+      "createdAt": "2026-11-11T18:28:42.951Z",
+      "role": "workflow:owner",
+      "workflowId": "SbFjIZ4AVJ3xqMCa",
+      "projectId": "ms8tH4wh3FFjxTYT",
+      "project": {
+        "updatedAt": "2026-04-10T09:30:13.916Z",
+        "createdAt": "2026-04-10T09:12:09.604Z",
+        "id": "ms8tH4wh3FFjxTYT",
+        "name": "alvaro ruiz <carmayredes@gmail.com>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "creatorId": "51ee2f38-a3fc-4b00-b883-60cca3d92c58"
+      }
+    }
+  ],
+  "tags": []
+}

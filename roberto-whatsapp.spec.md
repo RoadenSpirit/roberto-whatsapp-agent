@@ -18,7 +18,7 @@ Baileys (:3000) ──POST──▶ Webhook `roberto-whatsapp-webhook`
    `body.raw.key.remoteJid` y `body.message`; si `remoteJid==='status@broadcast'` o
    `!message.trim() && !imagePath` → no emite items (termina). Si no, pasa 1 item.
 2. **KEEP IF `Filtro de Seguridad`** tal cual (2 números). Solo se re-ubica tras el anti-ruido.
-3. **PATCH HTTP `Enviar Mensaje WhatsApp`**: `url`: `http://YOUR_WHATSAPP_HOST/send` →
+3. **PATCH HTTP `Enviar Mensaje WhatsApp`**: `url`: `http://REDACTED_INTERNAL_IP_3000/send` →
    `http://baileys-sales-api:3000/send`. Header `x-api-key`: sin cambios.
 4. **Key FreeLLM dedicada** `ROBERTO-fase2` generada en FreeLLMAPI (:3005) y guardada como
    credencial `openAiApi` "FreeLLM ROBERTO (reserva)" — SIN USO en v1.

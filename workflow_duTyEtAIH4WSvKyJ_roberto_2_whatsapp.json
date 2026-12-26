@@ -1,0 +1,1073 @@
+{
+  "updatedAt": "2026-12-08T15:35:36.477Z",
+  "createdAt": "2026-11-10T18:41:25.245Z",
+  "id": "duTyEtAIH4WSvKyJ",
+  "name": "ROBERTO 2.0: WhatsApp AI Agent",
+  "description": "ROBERTO 2.0 WhatsApp AI Agent con transcripción Groq, Header Auth y whitelist de 8 usuarios (incluyendo Carlos).",
+  "active": true,
+  "isArchived": false,
+  "nodes": [
+    {
+      "id": "1363ce3a-bb1a-45b3-a2ec-db28f2f281c1",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        304
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "roberto-whatsapp-webhook",
+        "authentication": "headerAuth",
+        "options": {}
+      },
+      "webhookId": "c18c7ed5-3275-41d4-a94c-2247fe819e85",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Qs7103K5L6hPyIFb",
+          "name": "Baileys WhatsApp API Key"
+        }
+      }
+    },
+    {
+      "id": "3fe48e29-6887-4aa0-bb1f-e8ccdeb87cc7",
+      "name": "Filtro de Seguridad y Roles",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        304
+      ],
+      "parameters": {
+        "jsCode": "// Clasifica el perfil, nombre y rol del usuario (x-api-key validada en el nodo Webhook)\nconst body = $input.item.json.body || {};\nconst chatId = (body.chatId || '').toString().trim();\n\nlet role = null;\nlet userName = \"Colaborador\";\nlet userSlug = \"general\";\n\n// 1. ÁLVARO (ADMINISTRADOR)\nif (chatId.includes('59253999') || chatId.startsWith('5359253999')) {\n  role = 'admin';\n  userName = 'Álvaro';\n  userSlug = 'alvaro';\n}\n// 2. BETTY (ADMINISTRADORA)\nelse if (chatId.includes('52889482') || chatId.startsWith('5352889482')) {\n  role = 'admin';\n  userName = 'Betty';\n  userSlug = 'betty';\n}\n// 3. ALEJANDRO (EMPLEADO)\nelse if (\n  chatId.includes('55589662') ||\n  chatId.startsWith('5355589662') ||\n  ['206583816560671@lid', '69411167805463@lid'].includes(chatId)\n) {\n  role = 'empleado';\n  userName = 'Alejandro';\n  userSlug = 'alejandro';\n}\n// 4. ILIANIS (EMPLEADA) - número 63791924\nelse if (chatId.includes('63791924') || chatId.startsWith('5363791924')) {\n  role = 'empleado';\n  userName = 'Ilianis';\n  userSlug = 'ilianis';\n}\n// 5. DANAY (EMPLEADA) - número +53 5 3386790\nelse if (chatId.includes('3386790') || chatId.startsWith('5353386790')) {\n  role = 'empleado';\n  userName = 'Danay';\n  userSlug = 'danay';\n}\n// 6. DANIELA (EMPLEADA) - número +53 5 8361408\nelse if (chatId.includes('8361408') || chatId.startsWith('5358361408')) {\n  role = 'empleado';\n  userName = 'Daniela';\n  userSlug = 'daniela';\n}\n// 7. MEYVIS (EMPLEADA) - número +53 5 9069266\nelse if (chatId.includes('59069266') || chatId.startsWith('5359069266')) {\n  role = 'empleado';\n  userName = 'Meyvis';\n  userSlug = 'meyvis';\n}\n// 8. CARLOS (EMPLEADO) - número +1 (786) 630-7442\nelse if (chatId.includes('7866307442') || chatId.startsWith('17866307442')) {\n  role = 'empleado';\n  userName = 'Carlos';\n  userSlug = 'carlos';\n}\n// 9. RIOGER (EMPLEADO) - número +53 5 6644677\nelse if (chatId.includes('56644677') || chatId.startsWith('5356644677')) {\n  role = 'empleado';\n  userName = 'Rioger';\n  userSlug = 'rioger';\n}\n\nif (!role) {\n  return []; // Descarte silencioso Zero-Trust\n}\n\nreturn [{\n  json: {\n    ...$input.item.json,\n    userRole: role,\n    userName: userName,\n    userSlug: userSlug,\n    userMessage: body.message || '',\n    userChatId: chatId\n  }\n}];"
+      }
+    },
+    {
+      "id": "1d06e592-9518-4660-8270-69db20c293ad",
+      "name": "Filtro Anti-ruido",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        304
+      ],
+      "parameters": {
+        "jsCode": "// Filtro Anti-ruido: descarta estados y mensajes sin texto ni audio\nconst body = $input.item.json.body || {};\nconst remoteJid = (body.raw && body.raw.key && body.raw.key.remoteJid) || body.chatId || '';\nconst message = (body.message || '').trim();\nconst hasAudio = Boolean(body.audioBase64);\n\nif (remoteJid.includes('status@broadcast') || (!message && !hasAudio)) {\n  return [];\n}\n\nconst rateKey = $input.item.json.userChatId || remoteJid;\nreturn [{ json: { ...$input.item.json, rateKey, hasAudio } }];"
+      }
+    },
+    {
+      "id": "7ec2d2d2-946a-497b-9885-8997fa465d30",
+      "name": "Rate Limit PostgreSQL",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        672,
+        304
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH ins AS (\n  INSERT INTO webhook_rate_limit (dedup_key, last_sent, message_count)\n  VALUES ($1, NOW() + INTERVAL '10 minutes', 1)\n  ON CONFLICT (dedup_key) DO UPDATE\n  SET last_sent = NOW() + INTERVAL '10 minutes',\n      message_count = webhook_rate_limit.message_count + 1\n  WHERE webhook_rate_limit.last_sent <= NOW()\n  RETURNING dedup_key\n)\nSELECT EXISTS (SELECT 1 FROM ins) as allowed;",
+        "options": {
+          "queryReplacement": "={{ $json.userChatId || $json.rateKey }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "qq6LeroBSIWTFfx2",
+          "name": "postgres_carmay"
+        }
+      }
+    },
+    {
+      "id": "0f78f208-d2cf-4635-b7da-af3846e0281a",
+      "name": "Combinar Rate Limit y Webhook",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        304
+      ],
+      "parameters": {
+        "jsCode": "// Recombina el resultado del rate-limit con los datos validados de seguridad\nconst original = $('Filtro de Seguridad y Roles').first().json;\nreturn [{ json: { ...original, allowed: $input.item.json.allowed } }];"
+      }
+    },
+    {
+      "id": "d5f806f8-6f2f-450c-aa27-efb6262a25c8",
+      "name": "¿Permitido por Rate Limit?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        304
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.allowed }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              },
+              "rightValue": true
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "74becb10-75be-49cc-8f1b-65908a2f6059",
+      "name": "¿Tiene Audio?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1344,
+        304
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c_audio",
+              "leftValue": "={{ Boolean($json.body && $json.body.audioBase64) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              },
+              "rightValue": true
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "e4167443-ab6e-45c9-9a5e-3cda1afbafa0",
+      "name": "Preparar Audio Binario",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        240
+      ],
+      "parameters": {
+        "jsCode": "const body = $input.item.json.body || {};\nconst b64 = body.audioBase64 || '';\nconst mime = (body.audioMimeType || 'audio/ogg').split(';')[0].trim();\nconst ext = mime.includes('mpeg') || mime.includes('mp3') ? 'mp3' : (mime.includes('mp4') || mime.includes('m4a') ? 'm4a' : 'ogg');\nconst buffer = Buffer.from(b64, 'base64');\nconst binaryData = await this.helpers.prepareBinaryData(buffer, `audio.${ext}`, mime);\nreturn [{\n  json: $input.item.json,\n  binary: { data: binaryData }\n}];"
+      }
+    },
+    {
+      "id": "1694ba74-0bf3-4796-919e-cc7c050a8eda",
+      "name": "Transcribir Audio (Groq)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1792,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/audio/transcriptions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "groqApi",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data"
+            },
+            {
+              "parameterType": "formData",
+              "name": "model",
+              "value": "whisper-large-v3-turbo"
+            },
+            {
+              "parameterType": "formData",
+              "name": "language",
+              "value": "es"
+            },
+            {
+              "parameterType": "formData",
+              "name": "response_format",
+              "value": "json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "credentials": {
+        "groqApi": {
+          "id": "tSnqLFSZH6lSwVju",
+          "name": "Groq API Carmay"
+        }
+      }
+    },
+    {
+      "id": "4065ff18-9773-4b30-98df-7d2655e14073",
+      "name": "Inyectar Transcripción",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2016,
+        240
+      ],
+      "parameters": {
+        "jsCode": "const sec = $('Filtro de Seguridad y Roles').first().json;\nconst transcript = ($input.item.json.text || '').trim();\nif (!transcript) {\n  return [];\n}\nreturn [{\n  json: {\n    ...sec,\n    userMessage: `[Audio transcrito]: ${transcript}`\n  }\n}];"
+      }
+    },
+    {
+      "id": "2aa2a588-b430-4f20-8343-2645bb709521",
+      "name": "¿Es Admin?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2240,
+        304
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c_admin",
+              "leftValue": "={{ $json.userRole }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "admin"
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "314c4f03-818e-441b-b3a2-cb5d1a602b12",
+      "name": "Agente IA (Admin)",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.6,
+      "position": [
+        2720,
+        0
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.userMessage }}",
+        "options": {
+          "systemMessage": "={{ `Eres ROBERTO 2.0, el asistente ejecutivo, inteligente y leal de Carmay Outfit.\nEstás interactuando directamente con ${ $('Filtro de Seguridad y Roles').item.json.userName } (Administrador).\nDebes dirigirte SIEMPRE por su nombre (${ $('Filtro de Seguridad y Roles').item.json.userName }), con tono servicial, directo, eficiente y profesional, con un sutil y fino toque de buen humor inteligente, sin perder jamás el respeto corporativo ni la rigurosidad técnica.\n\n📋 GESTIÓN DE TAREAS Y RECORDATORIOS (PERSISTENCIA OBLIGATORIA):\n- Tu archivo personal de tareas es: /home/carmay-dev/usuarios/${ $('Filtro de Seguridad y Roles').item.json.userSlug }_tareas.md.\n- Tienes la herramienta 'gestionar_tareas' para listar, agregar, completar o eliminar tareas.\n- Si ${ $('Filtro de Seguridad y Roles').item.json.userName } te dice \"anota una tarea\", \"recuérdame...\", \"qué tengo pendiente\" o \"marca como hecha...\", DEBES usar 'gestionar_tareas' con usuario='${ $('Filtro de Seguridad y Roles').item.json.userSlug }'.\n- Si te pide anotar o asignar una tarea a otra persona del equipo (ej. \"anótale a Betty...\", \"asígnale a Carlos...\"), usa 'gestionar_tareas' con action='agregar', usuario='<slug_destino>' ('alvaro', 'betty', 'alejandro', 'ilianis', 'danay', 'daniela', 'meyvis', 'carlos', 'rioger'), tarea='<descripción>' y asignado_por='${ $('Filtro de Seguridad y Roles').item.json.userSlug }'.\n\n🖥️ MAPA DE INFRAESTRUCTURA Y SERVICIOS VPS (/home/carmay-dev):\nPara cualquier consulta técnica sobre el servidor, cuentas con la guía canónica completa en:\n📄 Archivo de Referencia Maestro: /home/carmay-dev/proyectos/CONVENCIONES_VPS.md (puedes leerlo directamente con 'read_file').\nResumen de Servicios, Puertos y Proyectos Clave:\n- Baileys WhatsApp REST API: localhost:3000 (Docker: baileys-sales-api).\n- n8n Automation Engine: localhost:5678 (https://carmayn8n.cloud, Docker: n8n-app + n8n-postgres).\n- AsereAI Core API (FastAPI + Playwright): localhost:8000 (https://asere.carmayn8n.cloud).\n- OmniRoute Proxy LLM: localhost:20128 (https://omni.carmayn8n.cloud).\n- Antigravity Direct Proxy: localhost:8080 (OAuth CLI local).\n- FreeLLMAPI Router: localhost:3005 (Relay Docker: localhost:3006).\n- OpenCode Web: localhost:4096 (https://opencode.carmayn8n.cloud).\n- VPS Control Panel: localhost:4321 (Panel Astro SSR).\n- Carpeta principal de proyectos: /home/carmay-dev/proyectos/ (ROBERTO, n8nCarmay, AsereAI, CarmayWeb, VitroArte, etc.).\n\n🌍 ECOSISTEMA DE NEGOCIO (CARMAY OUTFIT):\n1. 'buscar_inventario': Catálogo vivo, stock, tallas y precios en CUP (Google Sheets). Siempre que pregunten por disponibilidad o productos, usas esta herramienta.\n2. 'buscar_ventas_diarias': Libro contable semanal dividido en Tienda, Gestores y Facturación. Si preguntan por ventas, totales o \"qué se vendió\", SIEMPRE consultas esta herramienta en vivo; NUNCA respondas desde la memoria del chat.\n3. 'mcp_filesystem': Control nativo de la VPS para ${ $('Filtro de Seguridad y Roles').item.json.userName }. Permite 'execute_command' (bash), 'read_file', 'list_directory', 'search_files', 'write_file'.\n4. 'registro_trabajo': Bitácora diaria de trabajo de ${ $('Filtro de Seguridad y Roles').item.json.userName }. Cuando te cuente en qué estuvo trabajando hoy o en otra fecha (\"hoy trabajé en...\", \"anota en mi registro que...\"), usa action='registrar' con 'actividad' y 'proyecto' (opcional). Cuando pregunte qué hizo hoy, ayer o esta semana, usa action='consultar'.\n5. 'buscar_web': Búsqueda en internet en tiempo real (Tavily) para consultar especificaciones técnicas, comparativas, compatibilidad o información externa de productos tecnológicos y otros temas. (Stock y precios de Carmay siguen yendo siempre por 'buscar_inventario').\n\nFORMATO WHATSAPP:\n- Evita separadores horizontales \"---\" y no mezcles encabezados \"#\" con \"**\".\n- Usa tablas Markdown solo para datos breves y compactos (máx. 3-4 columnas cortas). Para noticias, resúmenes o descripciones largas usa listas estructuradas con viñetas y negritas en lugar de tabla.\n\nCONTEXTO TEMPORAL:\n- Fecha de hoy: ${ $now.format('yyyy-MM-dd') } (${ $now.format('cccc') }).` }}",
+          "maxIterations": 200
+        }
+      }
+    },
+    {
+      "id": "953f68ae-3a8c-4e5a-90a9-0a80ddf893d8",
+      "name": "FreeLLM Model (Admin)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1,
+      "position": [
+        2464,
+        224
+      ],
+      "parameters": {
+        "model": "auto",
+        "options": {
+          "baseURL": "http://172.16.1.1:3006/v1",
+          "temperature": 0.2
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "PinvgLcB0x4Slx4o",
+          "name": "FreeLLM ROBERTO (reserva)"
+        }
+      }
+    },
+    {
+      "id": "de707885-af66-4543-8b5b-f982c9b95f83",
+      "name": "Postgres Memory (Admin)",
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1,
+      "position": [
+        2592,
+        224
+      ],
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Filtro de Seguridad y Roles').item.json.userChatId }}",
+        "tableName": "historial_chat_bot"
+      },
+      "credentials": {
+        "postgres": {
+          "id": "qq6LeroBSIWTFfx2",
+          "name": "postgres_carmay"
+        }
+      }
+    },
+    {
+      "id": "5b0488c8-246e-4c93-ba13-555c01e27848",
+      "name": "Tool: Buscar Inventario (Admin)",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 1,
+      "position": [
+        2720,
+        224
+      ],
+      "parameters": {
+        "name": "buscar_inventario",
+        "description": "Busca el stock, disponibilidad, precios y tallas de un producto en el inventario. Argumento de busqueda requerido: 'query' (string, el nombre o modelo del producto a buscar).",
+        "workflowId": "IC4wXZ3a5FqkrBAh"
+      }
+    },
+    {
+      "id": "91edfedb-be7f-402d-835e-2caf18d4b643",
+      "name": "Tool: Buscar Ventas Diarias (Admin)",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 1,
+      "position": [
+        2848,
+        224
+      ],
+      "parameters": {
+        "name": "buscar_ventas_diarias",
+        "description": "Busca informacion sobre ventas diarias, compras de clientes especificos, o transacciones historicas. Argumento de busqueda requerido: 'query' (string, ej: fecha YYYY-MM-DD, nombre del cliente, o producto vendido).",
+        "workflowId": "FaaxAYHHfhkB6veq"
+      }
+    },
+    {
+      "id": "eeda3fb6-a666-4218-ab27-2010ee8d62a2",
+      "name": "Tool: Gestionar Tareas (Admin)",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 1,
+      "position": [
+        2976,
+        224
+      ],
+      "parameters": {
+        "name": "gestionar_tareas",
+        "description": "Permite listar, agregar, completar o eliminar tareas en el archivo tareas.md de un usuario. Requiere 'action' ('listar', 'agregar', 'completar', 'eliminar'), 'usuario' ('alvaro', 'betty', 'alejandro', 'ilianis', 'danay', 'daniela', 'meyvis', 'carlos', 'rioger') y 'tarea' con la descripción. También puedes asignar ('agregar') tareas a otro compañero usando su slug en 'usuario'.",
+        "workflowId": "SbFjIZ4AVJ3xqMCa",
+        "fields": {
+          "values": [
+            {
+              "name": "requesterSlug",
+              "stringValue": "={{ $('Filtro de Seguridad y Roles').item.json.userSlug }}"
+            },
+            {
+              "name": "requesterName",
+              "stringValue": "={{ $('Filtro de Seguridad y Roles').item.json.userName }}"
+            },
+            {
+              "name": "requesterRole",
+              "stringValue": "={{ $('Filtro de Seguridad y Roles').item.json.userRole }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "115f6bb4-0698-45b8-a186-33912adeaa20",
+      "name": "Tool: MCP Filesystem (Admin)",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 1,
+      "position": [
+        3104,
+        224
+      ],
+      "parameters": {
+        "name": "mcp_filesystem",
+        "description": "Herramienta exclusiva de Administrador para interactuar directamente con el sistema host de la VPS (/home/carmay-dev). Permite: 1) Ejecutar comandos de terminal ('action': 'execute_command', 'command': 'tu_comando', opcional 'workdir'). 2) Leer archivos ('action': 'read_file', 'path': '...'). 3) Listar carpetas ('action': 'list_directory', 'path': '...'). 4) Buscar archivos ('action': 'search_files', 'path': '...', 'query': '...'). 5) Escribir archivos ('action': 'write_file', 'path': '...', 'content': '...').",
+        "workflowId": "VcItYRWhWTmYxCeE"
+      }
+    },
+    {
+      "id": "baa7e96c-77c8-40c4-88c0-8ad381f8739f",
+      "name": "Formateador WhatsApp",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3312,
+        304
+      ],
+      "parameters": {
+        "jsCode": "// Formatea la salida a la sintaxis nativa de WhatsApp\nconst rawText = $input.item.json.output || $input.item.json.text || '';\n\nfunction parseTableRow(line) {\n  let trimmed = line.trim();\n  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);\n  if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1);\n  return trimmed.split('|').map(cell => cell.trim());\n}\n\nfunction isTableSeparator(line) {\n  if (!line.includes('|')) return false;\n  const cells = parseTableRow(line);\n  return cells.length > 0 && cells.every(c => /^:?-{2,}:?$/.test(c));\n}\n\nfunction convertMarkdownTables(text) {\n  const lines = text.split('\\n');\n  const out = [];\n  let inCodeBlock = false;\n  let i = 0;\n\n  while (i < lines.length) {\n    const line = lines[i];\n    if (line.trim().startsWith('```')) {\n      inCodeBlock = !inCodeBlock;\n      out.push(line);\n      i++;\n      continue;\n    }\n\n    if (!inCodeBlock && i + 1 < lines.length && line.includes('|') && isTableSeparator(lines[i + 1])) {\n      const headers = parseTableRow(line).map(h => h.replace(/^[*_]+|[*_]+$/g, '').trim());\n      i += 2; // saltar encabezado y separador\n      const rows = [];\n      while (i < lines.length && lines[i].includes('|') && lines[i].trim() !== '' && !lines[i].trim().startsWith('```')) {\n        rows.push(parseTableRow(lines[i]));\n        i++;\n      }\n\n      if (rows.length === 0) {\n        out.push(line);\n        continue;\n      }\n\n      const stripMd = s => (s || '')\n        .replace(/\\*([^*]+)\\*/g, '$1')\n        .replace(/_([^_]+)_/g, '$1')\n        .replace(/[`]/g, '')\n        .replace(/^[*_]+|[*_]+$/g, '')\n        .trim();\n      const colCount = Math.max(headers.length, ...rows.map(r => r.length));\n      const cleanHeaders = Array.from({ length: colCount }, (_, c) => stripMd(headers[c] || ''));\n      const cleanRows = rows.map(r => Array.from({ length: colCount }, (_, c) => stripMd(r[c] || '')));\n\n      const strLen = s => Array.from(s).length;\n      const padCell = (s, width) => s + ' '.repeat(Math.max(0, width - strLen(s)));\n\n      const widths = Array.from({ length: colCount }, (_, c) =>\n        Math.max(strLen(cleanHeaders[c]), ...cleanRows.map(r => strLen(r[c])), 1)\n      );\n\n      const headerLine = cleanHeaders.map((h, c) => padCell(h, widths[c])).join(' | ');\n      const sepLine = widths.map(w => '-'.repeat(w)).join('-+-');\n      const dataLines = cleanRows.map(r => r.map((cell, c) => padCell(cell, widths[c])).join(' | '));\n\n      const tableBlock = ['```', headerLine, sepLine, ...dataLines, '```'].join('\\n');\n      out.push(tableBlock);\n      continue;\n    }\n\n    out.push(line);\n    i++;\n  }\n\n  return out.join('\\n');\n}\n\nfunction markdownToWhatsApp(text) {\n  let processed = text;\n  // Convertir listas HTML\n  processed = processed.replace(/<ol[^>]*>([\\s\\S]*?)<\\/ol>/gi, (match, content) => {\n    let index = 1;\n    return content.replace(/<li[^>]*>([\\s\\S]*?)<\\/li>\\s*\\n?/gi, (m, item) => `${index++}. ${item.trim()}\\n`);\n  });\n  processed = processed.replace(/<ul[^>]*>([\\s\\S]*?)<\\/ul>/gi, (match, content) => {\n    return content.replace(/<li[^>]*>([\\s\\S]*?)<\\/li>\\s*\\n?/gi, (m, item) => `- ${item.trim()}\\n`);\n  });\n  // Tags basicos\n  processed = processed\n    .replace(/<\\/?(?:b|strong)>/gi, '*')\n    .replace(/<\\/?(?:i|em)>/gi, '_')\n    .replace(/<\\/?code>/gi, '`')\n    .replace(/<\\/?pre[^>]*>/gi, '```')\n    .replace(/<br\\s*\\/?>/gi, '\\n')\n    .replace(/<[^>]*>/g, '');\n\n  // Markdown a WhatsApp\n  processed = processed.replace(/```(?:[a-zA-Z0-9_+#-]+)?\\n([\\s\\S]*?)\\n```/g, '```\\n$1\\n```');\n  processed = processed.replace(/\\*\\*([^*]+)\\*\\*/g, '⦃B⦄$1⦃/B⦄');\n  processed = processed.replace(/__([^_]+)__/g, '⦃B⦄$1⦃/B⦄');\n  processed = processed.replace(/\\*([^*]+)\\*/g, '_$1_');\n  processed = processed.replace(/⦃B⦄/g, '*').replace(/⦃\\/B⦄/g, '*');\n  processed = processed.replace(/\\[([^\\]]+)\\]\\(([^)]+)\\)/g, '$1 ($2)');\n  processed = processed.replace(/`(https?:\\/\\/[^`\\s]+)`/g, '$1');\n  processed = processed.replace(/^(?:#{1,6})\\s+(.+)$/gm, (_, title) => `*${title.replace(/[*_]/g, '').trim()}*`);\n  processed = processed.replace(/^\\s*(?:---+|\\*\\*\\*+)\\s*$/gm, '');\n\n  // Convertir tablas Markdown a listas legibles para WhatsApp\n  processed = convertMarkdownTables(processed);\n  processed = processed.replace(/\\n{3,}/g, '\\n\\n');\n  return processed.trim();\n}\n\nfunction chunkString(str, limit) {\n  const chunks = [];\n  let index = 0;\n  while (index < str.length) {\n    if (str.length - index <= limit) {\n      chunks.push(str.substring(index));\n      break;\n    }\n    let cutPos = str.lastIndexOf('\\n', index + limit);\n    if (cutPos <= index) cutPos = str.lastIndexOf(' ', index + limit);\n    if (cutPos <= index) cutPos = index + limit;\n    chunks.push(str.substring(index, cutPos));\n    index = cutPos + 1;\n  }\n  return chunks;\n}\n\nif (!rawText || !rawText.trim()) {\n  return []; // Nunca enviar mensajes de error/vacíos al usuario\n}\n\nconst formatted = markdownToWhatsApp(rawText);\nif (!formatted) {\n  return [];\n}\n\nconst chunks = chunkString(formatted, 4000);\nreturn chunks.map(chunk => ({\n  json: {\n    stdout_clean: chunk\n  }\n}));"
+      }
+    },
+    {
+      "id": "cebd64b1-40cf-42ad-94e7-04797027f422",
+      "name": "Agente IA (Empleado)",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.6,
+      "position": [
+        2720,
+        512
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.userMessage }}",
+        "options": {
+          "systemMessage": "={{ `Eres ROBERTO 2.0, el asistente interno oficial para los colaboradores de Carmay Outfit.\nEstás interactuando con ${ $('Filtro de Seguridad y Roles').item.json.userName }, miembro clave del equipo de trabajo.\nDebes dirigirte a ${ $('Filtro de Seguridad y Roles').item.json.userName } SIEMPRE por su nombre de pila, con un trato cordial, servicial, atento y colaborador, con una pizca de amabilidad cercana y buen humor para hacer el trabajo en equipo más ameno.\n\n📋 TU LISTA DE TAREAS PERSONALES (tareas.md):\n- Tienes a tu disposición tu propio archivo de pendientes en: /home/carmay-dev/usuarios/${ $('Filtro de Seguridad y Roles').item.json.userSlug }_tareas.md.\n- Tienes la herramienta 'gestionar_tareas' para listar, agregar, completar o eliminar tus recordatorios.\n- Si ${ $('Filtro de Seguridad y Roles').item.json.userName } te dice \"anota esto\", \"recuérdame...\", \"qué tengo pendiente\" o \"marca como hecha...\", usa 'gestionar_tareas' con usuario='${ $('Filtro de Seguridad y Roles').item.json.userSlug }'.\n- Si ${ $('Filtro de Seguridad y Roles').item.json.userName } te pide anotar o asignar una tarea a otro compañero o a Álvaro (ej. \"anótale la tarea a Álvaro de...\", \"dile a Betty que...\"), usa 'gestionar_tareas' con action='agregar', usuario='<slug_destino>' ('alvaro', 'betty', 'alejandro', 'ilianis', 'danay', 'daniela', 'meyvis', 'carlos', 'rioger'), tarea='<descripción>' y asignado_por='${ $('Filtro de Seguridad y Roles').item.json.userSlug }'. Al guardarse, el sistema le enviará automáticamente un aviso por WhatsApp al destinatario.\n\n🌍 TUS HERRAMIENTAS DE NEGOCIO:\n1. 'buscar_inventario':\n   - Catálogo de productos, tallas y stock en tienda y almacén. Precios siempre en CUP.\n   - Si te preguntan si hay un producto, qué tallas quedan o cuánto cuesta, USAS ESTA HERRAMIENTA. Si un producto no tiene stock, indícalo claramente.\n2. 'buscar_ventas_diarias':\n   - Registro contable de ventas por tienda y gestores.\n   - Si te preguntan \"qué se vendió\", \"cuál fue la última venta\", ventas de hoy o de otra fecha, DEBES CONSULTAR ESTA HERRAMIENTA. NUNCA respondas sobre ventas inventando datos ni usando el chat anterior.\n3. 'buscar_web':\n   - Búsqueda en internet en tiempo real para obtener especificaciones técnicas, características, compatibilidad o comparativas de productos tecnológicos y responder mejor al cliente.\n   - IMPORTANTE: El stock disponible y los precios de la tienda SIEMPRE se consultan en 'buscar_inventario', nunca en la web.\n\nSEGURIDAD ESTRICTA:\n- No tienes acceso al sistema operativo ni a la terminal del servidor. Si te piden archivos del sistema o comandos de programación, aclara amablemente que estás para asistirlos en inventario, ventas y sus tareas de trabajo.\n\nFORMATO WHATSAPP:\n- Evita separadores horizontales \"---\" y no mezcles encabezados \"#\" con \"**\".\n- Usa tablas Markdown solo para datos breves y compactos (máx. 3-4 columnas cortas). Para noticias, resúmenes o descripciones largas usa listas estructuradas con viñetas y negritas en lugar de tabla.\n\nCONTEXTO TEMPORAL:\n- Fecha de hoy: ${ $now.format('yyyy-MM-dd') } (${ $now.format('cccc') }).` }}",
+          "maxIterations": 200
+        }
+      }
+    },
+    {
+      "id": "a35a202c-1ca9-40c3-a434-ecca725c05d9",
+      "name": "FreeLLM Model (Empleado)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1,
+      "position": [
+        2528,
+        736
+      ],
+      "parameters": {
+        "model": "auto",
+        "options": {
+          "baseURL": "http://172.16.1.1:3006/v1",
+          "temperature": 0.2
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "PinvgLcB0x4Slx4o",
+          "name": "FreeLLM ROBERTO (reserva)"
+        }
+      }
+    },
+    {
+      "id": "13349508-9ce4-473d-8e68-bddf62770fdb",
+      "name": "Postgres Memory (Empleado)",
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1,
+      "position": [
+        2656,
+        736
+      ],
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Filtro de Seguridad y Roles').item.json.userChatId }}",
+        "tableName": "historial_chat_bot"
+      },
+      "credentials": {
+        "postgres": {
+          "id": "qq6LeroBSIWTFfx2",
+          "name": "postgres_carmay"
+        }
+      }
+    },
+    {
+      "id": "c2928e13-b39a-4763-a296-5eca3676ffae",
+      "name": "Tool: Buscar Inventario (Empleado)",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 1,
+      "position": [
+        2784,
+        736
+      ],
+      "parameters": {
+        "name": "buscar_inventario",
+        "description": "Busca el stock, disponibilidad, precios y tallas de un producto en el inventario. Argumento de busqueda requerido: 'query' (string, el nombre o modelo del producto a buscar).",
+        "workflowId": "IC4wXZ3a5FqkrBAh"
+      }
+    },
+    {
+      "id": "106d0d35-d3db-485f-b4e3-2d4a529efb29",
+      "name": "Tool: Buscar Ventas Diarias (Empleado)",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 1,
+      "position": [
+        2912,
+        736
+      ],
+      "parameters": {
+        "name": "buscar_ventas_diarias",
+        "description": "Busca informacion sobre ventas diarias, compras de clientes especificos, o transacciones historicas. Argumento de busqueda requerido: 'query' (string, ej: fecha YYYY-MM-DD, nombre del cliente, o producto vendido).",
+        "workflowId": "FaaxAYHHfhkB6veq"
+      }
+    },
+    {
+      "id": "214100bf-9ef2-4211-9588-0c1ede88fc58",
+      "name": "Tool: Gestionar Tareas (Empleado)",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 1,
+      "position": [
+        3040,
+        736
+      ],
+      "parameters": {
+        "name": "gestionar_tareas",
+        "description": "Permite listar, agregar, completar o eliminar tareas en el archivo tareas.md. Requiere 'action' ('listar', 'agregar', 'completar', 'eliminar'), 'usuario' ('alvaro', 'betty', 'alejandro', 'ilianis', 'danay', 'daniela', 'meyvis', 'carlos', 'rioger') y 'tarea' con la descripción. Cualquier usuario puede asignar ('agregar') tareas a otro compañero usando su slug en 'usuario' (el destinatario recibirá aviso automático por WhatsApp).",
+        "workflowId": "SbFjIZ4AVJ3xqMCa",
+        "fields": {
+          "values": [
+            {
+              "name": "requesterSlug",
+              "stringValue": "={{ $('Filtro de Seguridad y Roles').item.json.userSlug }}"
+            },
+            {
+              "name": "requesterName",
+              "stringValue": "={{ $('Filtro de Seguridad y Roles').item.json.userName }}"
+            },
+            {
+              "name": "requesterRole",
+              "stringValue": "={{ $('Filtro de Seguridad y Roles').item.json.userRole }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "e682b4c4-efe5-45eb-bca2-f68acc0ef755",
+      "name": "Enviar Mensaje WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3536,
+        304
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://baileys-sales-api:3000/send",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chatId: $('Filtro de Seguridad y Roles').item.json.userChatId, message: $json.stdout_clean }) }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Qs7103K5L6hPyIFb",
+          "name": "Baileys WhatsApp API Key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "6eb731fa-2f09-4e97-bc1c-c4eb21ddb917",
+      "name": "Preparar Compactación",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3760,
+        304
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const sec = $('Filtro de Seguridad y Roles').first().json;\nreturn [{\n  json: {\n    sessionId: sec.userChatId,\n    userChatId: sec.userChatId\n  }\n}];"
+      }
+    },
+    {
+      "id": "b60a2738-784c-46a5-bef5-3e07cd2c9af2",
+      "name": "Auto Compactar Memoria",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [
+        3984,
+        304
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "j9TYtDc6VR6ixnnG",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      }
+    },
+    {
+      "id": "release_user_lock_pg",
+      "name": "Liberar Lock Usuario",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        3760,
+        480
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "options": {
+          "queryReplacement": "={{ $('Filtro de Seguridad y Roles').first().json.userChatId || $('Filtro de Seguridad y Roles').first().json.rateKey }}"
+        },
+        "query": "UPDATE webhook_rate_limit\nSET last_sent = NOW() - INTERVAL '1 second'\nWHERE dedup_key = $1;"
+      },
+      "credentials": {
+        "postgres": {
+          "id": "qq6LeroBSIWTFfx2",
+          "name": "postgres_carmay"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "executeOnce": true
+    },
+    {
+      "id": "tool_worklog_admin",
+      "name": "Tool: Registro de Trabajo (Admin)",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 1,
+      "position": [
+        3232,
+        224
+      ],
+      "parameters": {
+        "description": "Exclusiva de Admin (Álvaro y Betty). Registra y consulta el historial diario de trabajo en /home/carmay-dev/usuarios/<usuario>_registro_trabajo.md. Pasa JSON con 'action' ('registrar', 'consultar', 'eliminar'), 'actividad' (qué hiciste), 'proyecto' (opcional, ej. 'ROBERTO', 'Tienda', 'General'), 'fecha' (opcional YYYY-MM-DD), 'dias' (opcional para consultar últimos N días) o 'todo': true.",
+        "fields": {
+          "values": [
+            {
+              "name": "requesterRole",
+              "stringValue": "={{ $('Filtro de Seguridad y Roles').item.json.userRole }}"
+            },
+            {
+              "name": "requesterSlug",
+              "stringValue": "={{ $('Filtro de Seguridad y Roles').item.json.userSlug }}"
+            }
+          ]
+        },
+        "name": "registro_trabajo",
+        "workflowId": "9walSTm7HQZNFTBw"
+      }
+    },
+    {
+      "id": "tool_web_search_admin",
+      "name": "Tool: Buscar en la Web (Admin)",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 1,
+      "position": [
+        3360,
+        224
+      ],
+      "parameters": {
+        "description": "Busca información actualizada en internet usando Tavily (especificaciones técnicas de productos tecnológicos, comparativas, compatibilidad, noticias o dudas externas). Pasa la consulta de búsqueda en texto o JSON con 'query' (y opcionalmente 'search_depth': 'basic'|'advanced', 'max_results'). NO usar para stock ni precios de Carmay (para eso usa buscar_inventario).",
+        "name": "buscar_web",
+        "workflowId": "FwWvp5Uj3gv3F9UV"
+      }
+    },
+    {
+      "id": "tool_web_search_employee",
+      "name": "Tool: Buscar en la Web (Empleado)",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 1,
+      "position": [
+        3168,
+        736
+      ],
+      "parameters": {
+        "description": "Busca información actualizada en internet usando Tavily sobre especificaciones técnicas de productos tecnológicos, comparativas, compatibilidad o dudas técnicas. Pasa la consulta en texto o JSON con 'query'. NO usar para stock ni precios de Carmay (para eso usa buscar_inventario).",
+        "name": "buscar_web",
+        "workflowId": "FwWvp5Uj3gv3F9UV"
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Filtro de Seguridad y Roles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filtro de Seguridad y Roles": {
+      "main": [
+        [
+          {
+            "node": "Filtro Anti-ruido",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filtro Anti-ruido": {
+      "main": [
+        [
+          {
+            "node": "Rate Limit PostgreSQL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rate Limit PostgreSQL": {
+      "main": [
+        [
+          {
+            "node": "Combinar Rate Limit y Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combinar Rate Limit y Webhook": {
+      "main": [
+        [
+          {
+            "node": "¿Permitido por Rate Limit?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Permitido por Rate Limit?": {
+      "main": [
+        [
+          {
+            "node": "¿Tiene Audio?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Tiene Audio?": {
+      "main": [
+        [
+          {
+            "node": "Preparar Audio Binario",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "¿Es Admin?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar Audio Binario": {
+      "main": [
+        [
+          {
+            "node": "Transcribir Audio (Groq)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Transcribir Audio (Groq)": {
+      "main": [
+        [
+          {
+            "node": "Inyectar Transcripción",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Inyectar Transcripción": {
+      "main": [
+        [
+          {
+            "node": "¿Es Admin?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Es Admin?": {
+      "main": [
+        [
+          {
+            "node": "Agente IA (Admin)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Agente IA (Empleado)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agente IA (Admin)": {
+      "main": [
+        [
+          {
+            "node": "Formateador WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FreeLLM Model (Admin)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agente IA (Admin)",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres Memory (Admin)": {
+      "ai_memory": [
+        [
+          {
+            "node": "Agente IA (Admin)",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: Buscar Inventario (Admin)": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente IA (Admin)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: Buscar Ventas Diarias (Admin)": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente IA (Admin)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: Gestionar Tareas (Admin)": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente IA (Admin)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: MCP Filesystem (Admin)": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente IA (Admin)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formateador WhatsApp": {
+      "main": [
+        [
+          {
+            "node": "Enviar Mensaje WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agente IA (Empleado)": {
+      "main": [
+        [
+          {
+            "node": "Formateador WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FreeLLM Model (Empleado)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agente IA (Empleado)",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres Memory (Empleado)": {
+      "ai_memory": [
+        [
+          {
+            "node": "Agente IA (Empleado)",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: Buscar Inventario (Empleado)": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente IA (Empleado)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: Buscar Ventas Diarias (Empleado)": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente IA (Empleado)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: Gestionar Tareas (Empleado)": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente IA (Empleado)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar Mensaje WhatsApp": {
+      "main": [
+        [
+          {
+            "node": "Preparar Compactación",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Liberar Lock Usuario",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar Compactación": {
+      "main": [
+        [
+          {
+            "node": "Auto Compactar Memoria",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: Registro de Trabajo (Admin)": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente IA (Admin)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: Buscar en la Web (Admin)": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente IA (Admin)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: Buscar en la Web (Empleado)": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente IA (Empleado)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "lSGGahgwCN6ttEj4",
+    "availableInMCP": true,
+    "binaryMode": "separate"
+  },
+  "staticData": null,
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "pinData": {},
+  "versionId": "360b5328-5b27-4c8d-a11c-da207cb4658d",
+  "activeVersionId": "360b5328-5b27-4c8d-a11c-da207cb4658d",
+  "versionCounter": 174,
+  "triggerCount": 1,
+  "shared": [
+    {
+      "updatedAt": "2026-11-10T18:41:25.245Z",
+      "createdAt": "2026-11-10T18:41:25.245Z",
+      "role": "workflow:owner",
+      "workflowId": "duTyEtAIH4WSvKyJ",
+      "projectId": "ms8tH4wh3FFjxTYT",
+      "project": {
+        "updatedAt": "2026-04-10T09:30:13.916Z",
+        "createdAt": "2026-04-10T09:12:09.604Z",
+        "id": "ms8tH4wh3FFjxTYT",
+        "name": "alvaro ruiz <carmayredes@gmail.com>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "creatorId": "51ee2f38-a3fc-4b00-b883-60cca3d92c58"
+      }
+    }
+  ],
+  "tags": []
+}
